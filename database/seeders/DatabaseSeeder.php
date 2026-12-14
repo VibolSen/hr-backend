@@ -343,5 +343,6 @@ class DatabaseSeeder extends Seeder
         ]);
 
         $this->call(Phase2Seeder::class);
+        $this->call(Phase3Seeder::class);
     }
 }

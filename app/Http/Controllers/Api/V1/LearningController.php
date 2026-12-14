@@ -1,0 +1,99 @@
+<?php
+
+namespace App\Http\Controllers\Api\V1;
+
+use App\Http\Controllers\Controller;
+use App\Models\Certification;
+use App\Models\Course;
+use App\Models\CourseEnrollment;
+use App\Models\EmployeeSkill;
+use App\Models\IndividualDevelopmentPlan;
+use App\Models\LearningBudget;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+
+class LearningController extends Controller
+{
+    public function overview(Request $request): JsonResponse
+    {
+        $empId = $request->user()?->employee?->id;
+        $courses = Course::withCount('enrollments')->where('is_active', true)->orderBy('code')->get();
+        $myEnrollments = $empId
+            ? CourseEnrollment::with('course')->where('employee_id', $empId)->get()
+            : collect();
+
+        $skills = EmployeeSkill::with(['employee:id,employee_code,first_name,last_name', 'skill:id,name,category'])->get();
+        $skillGaps = $skills->filter(fn ($s) => $s->current_level < $s->target_level)->values();
+
+        return response()->json([
+            'courses' => $courses,
+            'my_enrollments' => $myEnrollments,
+            'idps' => IndividualDevelopmentPlan::with('employee:id,first_name,last_name,khmer_name')->orderByDesc('created_at')->get(),
+            'certifications' => Certification::with('employee:id,first_name,last_name,khmer_name')->orderBy('expiry_date')->get(),
+            'skill_gaps' => $skillGaps,
+            'budgets' => LearningBudget::with('department:id,name')->get(),
+        ]);
+    }
+
+    public function enroll(Request $request, Course $course): JsonResponse
+    {
+        $emp = $request->user()?->employee;
+        if (! $emp) {
+            return response()->json(['message' => 'Employee profile not linked.'], 422);
+        }
+
+        $enrollment = CourseEnrollment::firstOrCreate(
+            ['course_id' => $course->id, 'employee_id' => $emp->id],
+            ['status' => 'enrolled', 'progress_percent' => 0]
+        );
+
+        return response()->json(['message' => __('messages.crud.created'), 'data' => $enrollment], 201);
+    }
+
+    public function updateProgress(Request $request, CourseEnrollment $courseEnrollment): JsonResponse
+    {
+        $validated = $request->validate(['progress_percent' => ['required', 'integer', 'min:0', 'max:100']]);
+        $done = $validated['progress_percent'] >= 100;
+        $courseEnrollment->update([
+            'progress_percent' => $validated['progress_percent'],
+            'status' => $done ? 'completed' : 'in_progress',
+            'completed_at' => $done ? now() : null,
+        ]);
+
+        return response()->json(['message' => __('messages.crud.updated'), 'data' => $courseEnrollment->fresh()]);
+    }
+
+    public function storeIdp(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'title' => ['required', 'string', 'max:180'],
+            'target_skills' => ['required', 'string'],
+            'target_date' => ['nullable', 'date'],
+        ]);
+
+        $emp = $request->user()?->employee;
+        if (! $emp) {
+            return response()->json(['message' => 'Employee profile not linked.'], 422);
+        }
+
+        $idp = IndividualDevelopmentPlan::create([...$validated, 'employee_id' => $emp->id]);
+
+        return response()->json(['message' => __('messages.crud.created'), 'data' => $idp], 201);
+    }
+
+    public function storeCertification(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'employee_id' => ['nullable', 'integer', 'exists:employees,id'],
+            'name' => ['required', 'string', 'max:180'],
+            'issuing_org' => ['nullable', 'string', 'max:150'],
+            'issued_date' => ['required', 'date'],
+            'expiry_date' => ['nullable', 'date'],
+        ]);
+
+        $empId = $validated['employee_id'] ?? $request->user()?->employee?->id;
+        $cert = Certification::create([...$validated, 'employee_id' => $empId]);
+
+        return response()->json(['message' => __('messages.crud.created'), 'data' => $cert], 201);
+    }
+}

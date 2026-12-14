@@ -5,13 +5,17 @@ use App\Http\Controllers\Api\V1\AuditLogController;
 use App\Http\Controllers\Api\V1\AuthController;
 use App\Http\Controllers\Api\V1\DocumentController;
 use App\Http\Controllers\Api\V1\EmployeeController;
+use App\Http\Controllers\Api\V1\EngagementController;
 use App\Http\Controllers\Api\V1\EssController;
+use App\Http\Controllers\Api\V1\LearningController;
 use App\Http\Controllers\Api\V1\LeaveController;
 use App\Http\Controllers\Api\V1\ManagerController;
 use App\Http\Controllers\Api\V1\OnboardingController;
 use App\Http\Controllers\Api\V1\OrganizationController;
 use App\Http\Controllers\Api\V1\PayrollController;
+use App\Http\Controllers\Api\V1\PerformanceController;
 use App\Http\Controllers\Api\V1\RbacController;
+use App\Http\Controllers\Api\V1\RecruitmentController;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Storage;
@@ -48,11 +52,12 @@ Route::get('/health', function () {
 });
 
 Route::prefix('v1')->group(function () {
-    // Public Auth & SSO
+    // Public Auth, SSO & Public Career Portal
     Route::post('/auth/register', [AuthController::class, 'register']);
     Route::post('/auth/login', [AuthController::class, 'login']);
     Route::get('/auth/sso/providers', [AuthController::class, 'ssoProviders']);
     Route::get('/auth/sso/{driver}/authorize', [AuthController::class, 'ssoAuthorize']);
+    Route::get('/careers', [RecruitmentController::class, 'publicCareers']);
 
     Route::middleware('auth:sanctum')->group(function () {
         // Auth, Preferences (en/km locale) & MFA
@@ -240,6 +245,46 @@ Route::prefix('v1')->group(function () {
             Route::get('/expenses', [PayrollController::class, 'expenses']);
             Route::post('/expenses', [PayrollController::class, 'storeExpense']);
             Route::post('/expenses/{expenseClaim}/decide', [PayrollController::class, 'decideExpense'])->middleware('permission:leave.approve');
+        });
+
+        // Phase 3: Recruitment & ATS (Tasks 17-19)
+        Route::prefix('recruitment')->group(function () {
+            Route::get('/overview', [RecruitmentController::class, 'overview']);
+            Route::post('/requisitions', [RecruitmentController::class, 'storeRequisition'])->middleware('permission:employees.manage');
+            Route::post('/requisitions/{jobRequisition}/approve', [RecruitmentController::class, 'approveRequisition'])->middleware('permission:employees.manage');
+            Route::post('/candidates', [RecruitmentController::class, 'storeCandidate'])->middleware('permission:employees.manage');
+            Route::post('/applications/{application}/stage', [RecruitmentController::class, 'moveStage'])->middleware('permission:employees.manage');
+            Route::post('/applications/{application}/interviews', [RecruitmentController::class, 'scheduleInterview'])->middleware('permission:employees.manage');
+            Route::post('/applications/{application}/offers', [RecruitmentController::class, 'createOffer'])->middleware('permission:employees.manage');
+        });
+
+        // Phase 3: Performance Management (Tasks 20-21)
+        Route::prefix('performance')->group(function () {
+            Route::get('/overview', [PerformanceController::class, 'overview']);
+            Route::post('/goals', [PerformanceController::class, 'storeGoal']);
+            Route::patch('/goals/{goal}', [PerformanceController::class, 'updateGoalProgress']);
+            Route::post('/feedback', [PerformanceController::class, 'storeFeedback']);
+            Route::post('/reviews', [PerformanceController::class, 'storeReview']);
+            Route::post('/pips', [PerformanceController::class, 'storePip'])->middleware('permission:leave.approve');
+            Route::post('/succession', [PerformanceController::class, 'storeSuccession'])->middleware('permission:employees.manage');
+        });
+
+        // Phase 3: Learning & Development (Tasks 22-23)
+        Route::prefix('learning')->group(function () {
+            Route::get('/overview', [LearningController::class, 'overview']);
+            Route::post('/courses/{course}/enroll', [LearningController::class, 'enroll']);
+            Route::patch('/enrollments/{courseEnrollment}', [LearningController::class, 'updateProgress']);
+            Route::post('/idps', [LearningController::class, 'storeIdp']);
+            Route::post('/certifications', [LearningController::class, 'storeCertification']);
+        });
+
+        // Phase 3: Employee Engagement & Surveys (Task 24)
+        Route::prefix('engagement')->group(function () {
+            Route::get('/overview', [EngagementController::class, 'overview']);
+            Route::post('/surveys', [EngagementController::class, 'storeSurvey'])->middleware('permission:ess.manage');
+            Route::post('/surveys/{survey}/respond', [EngagementController::class, 'submitResponse']);
+            Route::post('/surveys/{survey}/action-plans', [EngagementController::class, 'storeActionPlan'])->middleware('permission:ess.manage');
+            Route::post('/recognitions', [EngagementController::class, 'storeRecognition']);
         });
     });
 });
