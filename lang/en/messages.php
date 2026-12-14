@@ -57,4 +57,14 @@ return [
         'no_editable_fields' => 'No editable profile fields were provided.',
         'already_reviewed' => 'This request has already been reviewed.',
     ],
+    'profile' => [
+        'updated' => 'Profile updated successfully.',
+        'avatar_uploaded' => 'Profile photo uploaded successfully.',
+        'avatar_removed' => 'Profile photo removed successfully.',
+        'password_changed' => 'Password updated successfully.',
+        'current_password_invalid' => 'Your current password is incorrect.',
+        'session_revoked' => 'Session revoked successfully.',
+        'contact_added' => 'Emergency contact added successfully.',
+        'contact_deleted' => 'Emergency contact removed successfully.',
+    ],
 ];

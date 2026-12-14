@@ -60,12 +60,21 @@ Route::prefix('v1')->group(function () {
     Route::post('/auth/login', [AuthController::class, 'login'])->middleware('throttle:10,1');
     Route::get('/auth/sso/providers', [AuthController::class, 'ssoProviders']);
     Route::get('/auth/sso/{driver}/authorize', [AuthController::class, 'ssoAuthorize']);
+    Route::get('/auth/avatar/{user}', [AuthController::class, 'showAvatar']);
     Route::get('/careers', [RecruitmentController::class, 'publicCareers']);
 
     Route::middleware('auth:sanctum')->group(function () {
-        // Auth, Preferences (en/km locale) & MFA
+        // Auth, Profile CRUD, Avatar (MinIO), Preferences (en/km locale), Password, Sessions & MFA
         Route::get('/auth/me', [AuthController::class, 'me']);
         Route::post('/auth/logout', [AuthController::class, 'logout']);
+        Route::put('/auth/profile', [AuthController::class, 'updateProfile']);
+        Route::post('/auth/profile/avatar', [AuthController::class, 'uploadAvatar']);
+        Route::delete('/auth/profile/avatar', [AuthController::class, 'deleteAvatar']);
+        Route::post('/auth/profile/contacts', [AuthController::class, 'storeProfileContact']);
+        Route::delete('/auth/profile/contacts/{contact}', [AuthController::class, 'destroyProfileContact']);
+        Route::post('/auth/password', [AuthController::class, 'changePassword'])->middleware('throttle:10,1');
+        Route::get('/auth/sessions', [AuthController::class, 'sessions']);
+        Route::delete('/auth/sessions/{tokenId}', [AuthController::class, 'revokeSession']);
         Route::patch('/auth/preferences', [AuthController::class, 'updatePreferences']);
         Route::post('/auth/mfa/setup', [AuthController::class, 'setupMfa']);
         Route::post('/auth/mfa/enable', [AuthController::class, 'enableMfa'])->middleware('throttle:10,1');
