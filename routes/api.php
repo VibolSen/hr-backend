@@ -1,12 +1,15 @@
 <?php
 
+use App\Http\Controllers\Api\V1\AnalyticsAiController;
 use App\Http\Controllers\Api\V1\AttendanceController;
 use App\Http\Controllers\Api\V1\AuditLogController;
 use App\Http\Controllers\Api\V1\AuthController;
+use App\Http\Controllers\Api\V1\ComplianceWorkflowController;
 use App\Http\Controllers\Api\V1\DocumentController;
 use App\Http\Controllers\Api\V1\EmployeeController;
 use App\Http\Controllers\Api\V1\EngagementController;
 use App\Http\Controllers\Api\V1\EssController;
+use App\Http\Controllers\Api\V1\IntegrationMcpController;
 use App\Http\Controllers\Api\V1\LearningController;
 use App\Http\Controllers\Api\V1\LeaveController;
 use App\Http\Controllers\Api\V1\ManagerController;
@@ -286,5 +289,40 @@ Route::prefix('v1')->group(function () {
             Route::post('/surveys/{survey}/action-plans', [EngagementController::class, 'storeActionPlan'])->middleware('permission:ess.manage');
             Route::post('/recognitions', [EngagementController::class, 'storeRecognition']);
         });
+
+        // Phase 4: Compliance, GDPR, Workflows & Notifications (Tasks 25-26)
+        Route::prefix('compliance')->group(function () {
+            Route::get('/overview', [ComplianceWorkflowController::class, 'complianceOverview']);
+            Route::post('/consents', [ComplianceWorkflowController::class, 'updateConsent']);
+            Route::post('/retention/run', [ComplianceWorkflowController::class, 'runRetentionCheck'])->middleware('permission:audit.view');
+        });
+
+        Route::prefix('workflows')->group(function () {
+            Route::get('/', [ComplianceWorkflowController::class, 'workflows']);
+            Route::post('/', [ComplianceWorkflowController::class, 'storeWorkflow'])->middleware('permission:rbac.manage');
+        });
+
+        Route::prefix('notifications')->group(function () {
+            Route::get('/', [ComplianceWorkflowController::class, 'notifications']);
+            Route::post('/{appNotification}/read', [ComplianceWorkflowController::class, 'markNotificationRead']);
+        });
+
+        // Phase 4: HR Analytics, Custom Reports & Predictive/Conversational AI (Tasks 27-28)
+        Route::prefix('analytics')->group(function () {
+            Route::get('/hr', [AnalyticsAiController::class, 'hrAnalytics']);
+            Route::post('/reports', [AnalyticsAiController::class, 'storeCustomReport']);
+            Route::get('/reports/{customReport}/run', [AnalyticsAiController::class, 'runCustomReport']);
+        });
+        Route::post('/ai/assistant', [AnalyticsAiController::class, 'aiAssistant']);
+
+        // Phase 4: Integrations, Accounting Sync, Webhooks & MCP Server (Tasks 29-30)
+        Route::prefix('integrations')->group(function () {
+            Route::get('/overview', [IntegrationMcpController::class, 'overview']);
+            Route::patch('/connectors/{integrationConnector}', [IntegrationMcpController::class, 'toggleConnector'])->middleware('permission:rbac.manage');
+            Route::post('/webhooks', [IntegrationMcpController::class, 'storeWebhook'])->middleware('permission:rbac.manage');
+            Route::get('/accounting/journal', [IntegrationMcpController::class, 'accountingJournalExport']);
+        });
+        Route::get('/mcp/tools', [IntegrationMcpController::class, 'mcpTools']);
+        Route::post('/mcp/call', [IntegrationMcpController::class, 'mcpCall']);
     });
 });
