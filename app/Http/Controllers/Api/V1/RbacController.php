@@ -82,7 +82,7 @@ class RbacController extends Controller
     public function destroyRole(Role $role): JsonResponse
     {
         if ($role->is_system) {
-            return response()->json(['message' => 'System roles cannot be deleted.'], 422);
+            return response()->json(['message' => __('messages.rbac.system_role_protected')], 422);
         }
 
         $old = $role->toArray();

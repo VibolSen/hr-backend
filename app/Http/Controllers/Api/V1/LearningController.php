@@ -39,7 +39,7 @@ class LearningController extends Controller
     {
         $emp = $request->user()?->employee;
         if (! $emp) {
-            return response()->json(['message' => 'Employee profile not linked.'], 422);
+            return response()->json(['message' => __('messages.employee.not_linked')], 422);
         }
 
         $enrollment = CourseEnrollment::firstOrCreate(
@@ -52,6 +52,12 @@ class LearningController extends Controller
 
     public function updateProgress(Request $request, CourseEnrollment $courseEnrollment): JsonResponse
     {
+        $user = $request->user();
+        $isOwner = $user->employee && $courseEnrollment->employee_id === $user->employee->id;
+        if (! $isOwner && ! $user->hasPermission('employees.manage')) {
+            return response()->json(['message' => __('messages.auth.unauthorized')], 403);
+        }
+
         $validated = $request->validate(['progress_percent' => ['required', 'integer', 'min:0', 'max:100']]);
         $done = $validated['progress_percent'] >= 100;
         $courseEnrollment->update([
@@ -73,7 +79,7 @@ class LearningController extends Controller
 
         $emp = $request->user()?->employee;
         if (! $emp) {
-            return response()->json(['message' => 'Employee profile not linked.'], 422);
+            return response()->json(['message' => __('messages.employee.not_linked')], 422);
         }
 
         $idp = IndividualDevelopmentPlan::create([...$validated, 'employee_id' => $emp->id]);
@@ -91,7 +97,14 @@ class LearningController extends Controller
             'expiry_date' => ['nullable', 'date'],
         ]);
 
-        $empId = $validated['employee_id'] ?? $request->user()?->employee?->id;
+        $empId = ($request->user()->hasPermission('employees.manage') && isset($validated['employee_id']))
+            ? $validated['employee_id']
+            : $request->user()?->employee?->id;
+
+        if (! $empId) {
+            return response()->json(['message' => __('messages.employee.not_linked')], 422);
+        }
+
         $cert = Certification::create([...$validated, 'employee_id' => $empId]);
 
         return response()->json(['message' => __('messages.crud.created'), 'data' => $cert], 201);

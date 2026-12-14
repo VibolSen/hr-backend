@@ -250,7 +250,7 @@ class EmployeeController extends Controller
             'document_type' => ['required', 'string', 'max:60'],
             'title' => ['required', 'string', 'max:150'],
             'expiry_date' => ['nullable', 'date'],
-            'file' => ['required', 'file', 'max:10240'],
+            'file' => ['required', 'file', 'mimes:pdf,doc,docx,xls,xlsx,png,jpg,jpeg', 'max:10240'],
         ]);
 
         $file = $request->file('file');
@@ -330,6 +330,7 @@ class EmployeeController extends Controller
                 'job_title' => ['required', 'string', 'max:150'],
                 'hire_date' => ['required', 'date'],
                 'employment_type' => ['nullable', 'in:full_time,part_time,contract,intern'],
+                'employment_status' => ['nullable', 'in:active,probation,on_leave,terminated'],
             ]);
 
             if ($validator->fails()) {

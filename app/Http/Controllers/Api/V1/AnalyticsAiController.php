@@ -96,6 +96,10 @@ class AnalyticsAiController extends Controller
             'recipient_email' => ['nullable', 'email'],
         ]);
 
+        if ($validated['dataset'] === 'payroll' && ! $request->user()->hasPermission('payroll.manage')) {
+            return response()->json(['message' => __('messages.auth.unauthorized')], 403);
+        }
+
         $report = CustomReport::create([
             ...$validated,
             'created_by' => $request->user()->id,
@@ -104,8 +108,11 @@ class AnalyticsAiController extends Controller
         return response()->json(['message' => __('messages.crud.created'), 'data' => $report], 201);
     }
 
-    public function runCustomReport(CustomReport $customReport): JsonResponse
+    public function runCustomReport(Request $request, CustomReport $customReport): JsonResponse
     {
+        if ($customReport->dataset === 'payroll' && ! $request->user()->hasPermission('payroll.manage')) {
+            return response()->json(['message' => __('messages.auth.unauthorized')], 403);
+        }
         $rows = match ($customReport->dataset) {
             'employees' => Employee::select(['employee_code', 'first_name', 'last_name', 'email', 'job_title', 'employment_status', 'hire_date'])->limit(100)->get(),
             'leave_requests' => LeaveRequest::with('employee:id,first_name,last_name')->limit(100)->get(),

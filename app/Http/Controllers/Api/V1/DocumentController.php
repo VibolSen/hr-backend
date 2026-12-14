@@ -37,7 +37,24 @@ class DocumentController extends Controller
 
     public function index(Request $request): JsonResponse
     {
+        $user = $request->user();
+        $isHr = $user->hasPermission('employees.manage');
+        $isManager = $user->hasPermission('leave.approve');
+        $empId = $user->employee?->id;
+
         $query = HrDocument::with(['employee:id,employee_code,first_name,last_name,khmer_name', 'versions', 'signatureRequests.employee:id,first_name,last_name']);
+
+        if (! $isHr) {
+            $query->where(function ($q) use ($isManager, $empId) {
+                $q->where('access_level', 'company');
+                if ($isManager) {
+                    $q->orWhere('access_level', 'manager');
+                }
+                if ($empId) {
+                    $q->orWhere(fn ($q2) => $q2->where('access_level', 'employee_private')->where('employee_id', $empId));
+                }
+            });
+        }
 
         if ($category = $request->string('category')->toString()) {
             $query->where('category', $category);
@@ -59,7 +76,7 @@ class DocumentController extends Controller
             'access_level' => ['nullable', 'in:company,hr_only,manager,employee_private'],
             'expiry_date' => ['nullable', 'date'],
             'requires_signature' => ['boolean'],
-            'file' => ['nullable', 'file', 'max:10240'],
+            'file' => ['nullable', 'file', 'mimes:pdf,doc,docx,xls,xlsx,png,jpg,jpeg', 'max:10240'],
         ]);
 
         $path = null;
@@ -108,7 +125,7 @@ class DocumentController extends Controller
     {
         $validated = $request->validate([
             'change_summary' => ['nullable', 'string', 'max:255'],
-            'file' => ['required', 'file', 'max:10240'],
+            'file' => ['required', 'file', 'mimes:pdf,doc,docx,xls,xlsx,png,jpg,jpeg', 'max:10240'],
         ]);
 
         $disk = config('filesystems.default', 'minio');
@@ -133,9 +150,15 @@ class DocumentController extends Controller
 
     public function signatureRequests(Request $request): JsonResponse
     {
+        $user = $request->user();
+        $isHr = $user->hasPermission('employees.manage');
         $query = SignatureRequest::with(['document:id,title_en,title_km,category', 'employee:id,employee_code,first_name,last_name,khmer_name']);
-        if ($request->boolean('mine') && $request->user()?->employee) {
-            $query->where('employee_id', $request->user()->employee->id);
+
+        if (! $isHr || $request->boolean('mine')) {
+            if (! $user->employee) {
+                return response()->json(['data' => []]);
+            }
+            $query->where('employee_id', $user->employee->id);
         }
 
         return response()->json(['data' => $query->orderByDesc('created_at')->get()]);
@@ -143,6 +166,15 @@ class DocumentController extends Controller
 
     public function sign(Request $request, SignatureRequest $signatureRequest): JsonResponse
     {
+        $empId = $request->user()?->employee?->id;
+        if (! $empId || $signatureRequest->employee_id !== $empId) {
+            return response()->json(['message' => __('messages.auth.unauthorized')], 403);
+        }
+
+        if ($signatureRequest->status === 'signed') {
+            return response()->json(['message' => __('messages.document.already_signed')], 422);
+        }
+
         $validated = $request->validate([
             'signer_name' => ['required', 'string', 'max:150'],
             'signature_data' => ['required', 'string'],

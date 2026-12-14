@@ -13,18 +13,27 @@ class SetLocale
 
     public function handle(Request $request, Closure $next): Response
     {
-        $headerLocale = $request->header('Accept-Language');
+        $rawHeader = trim((string) $request->header('Accept-Language', ''));
         $locale = null;
 
-        if ($headerLocale) {
-            $primary = strtolower(substr(trim(explode(',', $headerLocale)[0]), 0, 2));
+        // 1. Exact explicit locale header (e.g. "en" or "km" from frontend API client)
+        $lowerRaw = strtolower($rawHeader);
+        if (in_array($lowerRaw, self::SUPPORTED, true)) {
+            $locale = $lowerRaw;
+        }
+
+        // 2. Authenticated user's saved DB locale preference
+        $user = $request->user() ?? $request->user('sanctum');
+        if (! $locale && $user && in_array($user->locale, self::SUPPORTED, true)) {
+            $locale = $user->locale;
+        }
+
+        // 3. Fallback to primary language tag in multi-tag Accept-Language header
+        if (! $locale && $rawHeader !== '') {
+            $primary = strtolower(substr(trim(explode(',', $rawHeader)[0]), 0, 2));
             if (in_array($primary, self::SUPPORTED, true)) {
                 $locale = $primary;
             }
-        }
-
-        if (! $locale && $request->user() && in_array($request->user()->locale, self::SUPPORTED, true)) {
-            $locale = $request->user()->locale;
         }
 
         $finalLocale = $locale ?? config('app.locale', 'en');

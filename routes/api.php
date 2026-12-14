@@ -56,8 +56,8 @@ Route::get('/health', function () {
 
 Route::prefix('v1')->group(function () {
     // Public Auth, SSO & Public Career Portal
-    Route::post('/auth/register', [AuthController::class, 'register']);
-    Route::post('/auth/login', [AuthController::class, 'login']);
+    Route::post('/auth/register', [AuthController::class, 'register'])->middleware('throttle:10,1');
+    Route::post('/auth/login', [AuthController::class, 'login'])->middleware('throttle:10,1');
     Route::get('/auth/sso/providers', [AuthController::class, 'ssoProviders']);
     Route::get('/auth/sso/{driver}/authorize', [AuthController::class, 'ssoAuthorize']);
     Route::get('/careers', [RecruitmentController::class, 'publicCareers']);
@@ -68,8 +68,8 @@ Route::prefix('v1')->group(function () {
         Route::post('/auth/logout', [AuthController::class, 'logout']);
         Route::patch('/auth/preferences', [AuthController::class, 'updatePreferences']);
         Route::post('/auth/mfa/setup', [AuthController::class, 'setupMfa']);
-        Route::post('/auth/mfa/enable', [AuthController::class, 'enableMfa']);
-        Route::post('/auth/mfa/disable', [AuthController::class, 'disableMfa']);
+        Route::post('/auth/mfa/enable', [AuthController::class, 'enableMfa'])->middleware('throttle:10,1');
+        Route::post('/auth/mfa/disable', [AuthController::class, 'disableMfa'])->middleware('throttle:10,1');
 
         // RBAC & SSO Admin
         Route::prefix('rbac')->group(function () {
@@ -205,7 +205,7 @@ Route::prefix('v1')->group(function () {
             Route::post('/onboarding/tasks/{onboardingTask}/toggle', [OnboardingController::class, 'toggleTask']);
             Route::patch('/onboarding/provisioning/{provisioningRequest}', [OnboardingController::class, 'updateProvisioning'])->middleware('permission:employees.manage');
 
-            Route::get('/offboarding/cases', [OnboardingController::class, 'offboardingCases']);
+            Route::get('/offboarding/cases', [OnboardingController::class, 'offboardingCases'])->middleware('permission:employees.manage');
             Route::post('/offboarding/cases', [OnboardingController::class, 'storeOffboarding'])->middleware('permission:employees.manage');
             Route::patch('/offboarding/cases/{offboardingCase}', [OnboardingController::class, 'updateOffboarding'])->middleware('permission:employees.manage');
             Route::post('/offboarding/assets/{assetReturn}/return', [OnboardingController::class, 'markAssetReturned'])->middleware('permission:employees.manage');
@@ -225,20 +225,20 @@ Route::prefix('v1')->group(function () {
 
         // Phase 2: Manager Self-Service (Task 14)
         Route::prefix('manager')->group(function () {
-            Route::get('/overview', [ManagerController::class, 'overview']);
+            Route::get('/overview', [ManagerController::class, 'overview'])->middleware('permission:leave.approve');
             Route::post('/change-requests', [ManagerController::class, 'initiateChange'])->middleware('permission:leave.approve');
             Route::post('/change-requests/{employeeChangeRequest}/decide', [ManagerController::class, 'decideChange'])->middleware('permission:employees.manage');
         });
 
         // Phase 2: Payroll, Compensation Reviews, Benefits & Expenses (Tasks 15-16)
         Route::prefix('payroll')->group(function () {
-            Route::get('/structures', [PayrollController::class, 'structures']);
+            Route::get('/structures', [PayrollController::class, 'structures'])->middleware('permission:payroll.manage');
             Route::post('/structures', [PayrollController::class, 'storeStructure'])->middleware('permission:payroll.manage');
-            Route::get('/runs', [PayrollController::class, 'runs']);
+            Route::get('/runs', [PayrollController::class, 'runs'])->middleware('permission:payroll.manage');
             Route::post('/runs/process', [PayrollController::class, 'processRun'])->middleware('permission:payroll.manage');
             Route::get('/payslips', [PayrollController::class, 'payslips']);
 
-            Route::get('/review-cycles', [PayrollController::class, 'reviewCycles']);
+            Route::get('/review-cycles', [PayrollController::class, 'reviewCycles'])->middleware('permission:payroll.manage');
             Route::post('/merit-proposals', [PayrollController::class, 'storeProposal'])->middleware('permission:leave.approve');
             Route::post('/merit-proposals/{meritProposal}/decide', [PayrollController::class, 'decideProposal'])->middleware('permission:payroll.manage');
 
@@ -252,7 +252,7 @@ Route::prefix('v1')->group(function () {
 
         // Phase 3: Recruitment & ATS (Tasks 17-19)
         Route::prefix('recruitment')->group(function () {
-            Route::get('/overview', [RecruitmentController::class, 'overview']);
+            Route::get('/overview', [RecruitmentController::class, 'overview'])->middleware('permission:employees.manage');
             Route::post('/requisitions', [RecruitmentController::class, 'storeRequisition'])->middleware('permission:employees.manage');
             Route::post('/requisitions/{jobRequisition}/approve', [RecruitmentController::class, 'approveRequisition'])->middleware('permission:employees.manage');
             Route::post('/candidates', [RecruitmentController::class, 'storeCandidate'])->middleware('permission:employees.manage');
@@ -308,7 +308,7 @@ Route::prefix('v1')->group(function () {
         });
 
         // Phase 4: HR Analytics, Custom Reports & Predictive/Conversational AI (Tasks 27-28)
-        Route::prefix('analytics')->group(function () {
+        Route::prefix('analytics')->middleware('permission:audit.view')->group(function () {
             Route::get('/hr', [AnalyticsAiController::class, 'hrAnalytics']);
             Route::post('/reports', [AnalyticsAiController::class, 'storeCustomReport']);
             Route::get('/reports/{customReport}/run', [AnalyticsAiController::class, 'runCustomReport']);
@@ -317,10 +317,10 @@ Route::prefix('v1')->group(function () {
 
         // Phase 4: Integrations, Accounting Sync, Webhooks & MCP Server (Tasks 29-30)
         Route::prefix('integrations')->group(function () {
-            Route::get('/overview', [IntegrationMcpController::class, 'overview']);
+            Route::get('/overview', [IntegrationMcpController::class, 'overview'])->middleware('permission:rbac.view');
             Route::patch('/connectors/{integrationConnector}', [IntegrationMcpController::class, 'toggleConnector'])->middleware('permission:rbac.manage');
             Route::post('/webhooks', [IntegrationMcpController::class, 'storeWebhook'])->middleware('permission:rbac.manage');
-            Route::get('/accounting/journal', [IntegrationMcpController::class, 'accountingJournalExport']);
+            Route::get('/accounting/journal', [IntegrationMcpController::class, 'accountingJournalExport'])->middleware('permission:payroll.manage');
         });
         Route::get('/mcp/tools', [IntegrationMcpController::class, 'mcpTools']);
         Route::post('/mcp/call', [IntegrationMcpController::class, 'mcpCall']);

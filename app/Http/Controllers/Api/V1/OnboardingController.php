@@ -21,15 +21,24 @@ class OnboardingController extends Controller
         return response()->json(['data' => OnboardingTemplate::orderBy('id')->get()]);
     }
 
-    public function cases(): JsonResponse
+    public function cases(Request $request): JsonResponse
     {
-        return response()->json([
-            'data' => OnboardingCase::with([
-                'employee:id,employee_code,first_name,last_name,khmer_name,job_title',
-                'tasks',
-                'provisioningRequests',
-            ])->orderByDesc('created_at')->get(),
+        $user = $request->user();
+        $isHr = $user->hasPermission('employees.manage');
+        $query = OnboardingCase::with([
+            'employee:id,employee_code,first_name,last_name,khmer_name,job_title',
+            'tasks',
+            'provisioningRequests',
         ]);
+
+        if (! $isHr) {
+            if (! $user->employee) {
+                return response()->json(['data' => []]);
+            }
+            $query->where('employee_id', $user->employee->id);
+        }
+
+        return response()->json(['data' => $query->orderByDesc('created_at')->get()]);
     }
 
     public function storeCase(Request $request): JsonResponse
@@ -83,14 +92,24 @@ class OnboardingController extends Controller
 
     public function toggleTask(Request $request, OnboardingTask $onboardingTask): JsonResponse
     {
+        $user = $request->user();
+        $case = $onboardingTask->onboardingCase;
+        $isHr = $user->hasPermission('employees.manage');
+        $isOwnNewHireTask = $user->employee
+            && $case->employee_id === $user->employee->id
+            && $onboardingTask->assigned_role === 'new_hire';
+
+        if (! $isHr && ! $isOwnNewHireTask) {
+            return response()->json(['message' => __('messages.auth.unauthorized')], 403);
+        }
+
         $next = $onboardingTask->status === 'completed' ? 'pending' : 'completed';
         $onboardingTask->update([
             'status' => $next,
             'completed_at' => $next === 'completed' ? now() : null,
-            'completed_by' => $next === 'completed' ? $request->user()->id : null,
+            'completed_by' => $next === 'completed' ? $user->id : null,
         ]);
 
-        $case = $onboardingTask->onboardingCase;
         if ($case->tasks()->where('status', 'pending')->count() === 0) {
             $case->update(['status' => 'completed']);
         } else {

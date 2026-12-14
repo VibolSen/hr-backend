@@ -85,10 +85,12 @@ class EssController extends Controller
 
     public function profileChangeRequests(Request $request): JsonResponse
     {
+        $user = $request->user();
+        $isHr = $user->hasPermission('employees.manage');
         $query = ProfileChangeRequest::with(['employee:id,employee_code,first_name,last_name,khmer_name', 'requester:id,name', 'reviewer:id,name']);
 
-        if ($request->boolean('mine')) {
-            $query->where('requested_by', $request->user()->id);
+        if (! $isHr || $request->boolean('mine')) {
+            $query->where('requested_by', $user->id);
         }
 
         return response()->json(['data' => $query->orderByDesc('created_at')->get()]);
@@ -103,13 +105,13 @@ class EssController extends Controller
 
         $employee = $request->user()?->employee;
         if (! $employee) {
-            return response()->json(['message' => 'Employee profile not linked to user.'], 422);
+            return response()->json(['message' => __('messages.employee.not_linked')], 422);
         }
 
         $allowed = ['phone', 'address', 'khmer_name', 'national_id', 'passport_number'];
         $changes = collect($validated['requested_changes'])->only($allowed)->all();
         if (empty($changes)) {
-            return response()->json(['message' => 'No editable profile fields provided.'], 422);
+            return response()->json(['message' => __('messages.ess.no_editable_fields')], 422);
         }
 
         $changeReq = ProfileChangeRequest::create([
@@ -136,7 +138,7 @@ class EssController extends Controller
         ]);
 
         if ($profileChangeRequest->status !== 'pending') {
-            return response()->json(['message' => 'Request already reviewed.'], 422);
+            return response()->json(['message' => __('messages.ess.already_reviewed')], 422);
         }
 
         $profileChangeRequest->update([
@@ -211,7 +213,7 @@ class EssController extends Controller
     {
         $employee = $request->user()?->employee;
         if (! $employee) {
-            return response()->json(['message' => 'Employee profile not linked to user.'], 422);
+            return response()->json(['message' => __('messages.employee.not_linked')], 422);
         }
 
         PolicyAcknowledgment::firstOrCreate([
@@ -243,14 +245,20 @@ class EssController extends Controller
 
     public function tickets(Request $request): JsonResponse
     {
+        $user = $request->user();
+        $isHr = $user->hasPermission('ess.manage');
+
         $query = HelpdeskTicket::with([
             'employee:id,employee_code,first_name,last_name,khmer_name',
             'assignee:id,name',
-            'comments.user:id,name',
+            'comments' => fn ($q) => $isHr ? $q->with('user:id,name') : $q->where('is_internal', false)->with('user:id,name'),
         ]);
 
-        if ($request->boolean('mine') && $request->user()?->employee) {
-            $query->where('employee_id', $request->user()->employee->id);
+        if (! $isHr || $request->boolean('mine')) {
+            if (! $user->employee) {
+                return response()->json(['data' => []]);
+            }
+            $query->where('employee_id', $user->employee->id);
         }
         if ($status = $request->string('status')->toString()) {
             $query->where('status', $status);
@@ -270,7 +278,7 @@ class EssController extends Controller
 
         $employee = $request->user()?->employee;
         if (! $employee) {
-            return response()->json(['message' => 'Employee profile not linked to user.'], 422);
+            return response()->json(['message' => __('messages.employee.not_linked')], 422);
         }
 
         $ticket = HelpdeskTicket::create([
@@ -310,6 +318,14 @@ class EssController extends Controller
 
     public function addTicketComment(Request $request, HelpdeskTicket $helpdeskTicket): JsonResponse
     {
+        $user = $request->user();
+        $isHr = $user->hasPermission('ess.manage');
+        $isOwner = $user->employee && $helpdeskTicket->employee_id === $user->employee->id;
+
+        if (! $isHr && ! $isOwner) {
+            return response()->json(['message' => __('messages.auth.unauthorized')], 403);
+        }
+
         $validated = $request->validate([
             'body' => ['required', 'string'],
             'is_internal' => ['boolean'],
@@ -317,9 +333,9 @@ class EssController extends Controller
 
         $comment = HelpdeskComment::create([
             'helpdesk_ticket_id' => $helpdeskTicket->id,
-            'user_id' => $request->user()->id,
+            'user_id' => $user->id,
             'body' => $validated['body'],
-            'is_internal' => $validated['is_internal'] ?? false,
+            'is_internal' => $isHr ? ($validated['is_internal'] ?? false) : false,
         ]);
 
         return response()->json(['message' => __('messages.crud.created'), 'data' => $comment->load('user:id,name')], 201);

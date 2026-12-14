@@ -23,6 +23,21 @@ return [
         'deleted' => 'Record deleted successfully.',
         'not_found' => 'Requested record was not found.',
     ],
+    'import' => [
+        'completed' => 'Employee bulk import completed.',
+    ],
+    'employee' => [
+        'not_linked' => 'Employee profile is not linked to this user account.',
+    ],
+    'attendance' => [
+        'no_clock_in' => 'No active clock-in record found for today.',
+    ],
+    'document' => [
+        'already_signed' => 'This document has already been signed.',
+    ],
+    'rbac' => [
+        'system_role_protected' => 'System roles cannot be deleted.',
+    ],
     'leave' => [
         'insufficient_balance' => 'Insufficient leave balance for this request.',
         'overlap_detected' => 'You already have a leave request overlapping these dates.',
@@ -30,6 +45,8 @@ return [
         'rejected' => 'Leave request rejected.',
         'cancelled' => 'Leave request cancelled.',
         'accrual_completed' => 'Leave accrual completed successfully.',
+        'already_finalized' => 'This leave request is already finalized.',
+        'only_pending_cancel' => 'Only pending leave requests can be cancelled.',
     ],
     'ess' => [
         'profile_request_submitted' => 'Profile update request submitted for HR review.',
@@ -37,8 +54,7 @@ return [
         'profile_request_rejected' => 'Profile update request rejected.',
         'policy_acknowledged' => 'Policy acknowledged successfully.',
         'ticket_created' => 'Support ticket created successfully.',
-    ],
-    'import' => [
-        'completed' => 'Employee bulk import completed.',
+        'no_editable_fields' => 'No editable profile fields were provided.',
+        'already_reviewed' => 'This request has already been reviewed.',
     ],
 ];

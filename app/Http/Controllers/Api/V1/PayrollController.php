@@ -150,15 +150,23 @@ class PayrollController extends Controller
 
     public function payslips(Request $request): JsonResponse
     {
+        $user = $request->user();
+        $canManage = $user->hasPermission('payroll.manage');
+
+        if (! $canManage && ! $user->employee) {
+            return response()->json(['data' => []]);
+        }
+
         $query = Payslip::with([
             'payrollRun:id,run_code,year,month,status',
             'employee:id,employee_code,first_name,last_name,khmer_name,job_title',
         ]);
 
-        if ($request->boolean('mine') && $request->user()?->employee) {
-            $query->where('employee_id', $request->user()->employee->id);
-        } elseif (! $request->user()->hasPermission('payroll.manage') && $request->user()?->employee) {
-            $query->where('employee_id', $request->user()->employee->id);
+        if (! $canManage || $request->boolean('mine')) {
+            if (! $user->employee) {
+                return response()->json(['data' => []]);
+            }
+            $query->where('employee_id', $user->employee->id);
         }
 
         return response()->json(['data' => $query->orderByDesc('created_at')->get()]);
@@ -230,7 +238,7 @@ class PayrollController extends Controller
     {
         $emp = $request->user()?->employee;
         if (! $emp) {
-            return response()->json(['message' => 'Employee profile not linked.'], 422);
+            return response()->json(['message' => __('messages.employee.not_linked')], 422);
         }
 
         $enrollment = BenefitEnrollment::updateOrCreate(
@@ -243,9 +251,15 @@ class PayrollController extends Controller
 
     public function expenses(Request $request): JsonResponse
     {
+        $user = $request->user();
+        $canViewAll = $user->hasPermission('leave.approve') || $user->hasPermission('payroll.manage');
         $query = ExpenseClaim::with('employee:id,employee_code,first_name,last_name,khmer_name');
-        if ($request->boolean('mine') && $request->user()?->employee) {
-            $query->where('employee_id', $request->user()->employee->id);
+
+        if (! $canViewAll || $request->boolean('mine')) {
+            if (! $user->employee) {
+                return response()->json(['data' => []]);
+            }
+            $query->where('employee_id', $user->employee->id);
         }
 
         return response()->json(['data' => $query->orderByDesc('created_at')->get()]);
@@ -260,12 +274,12 @@ class PayrollController extends Controller
             'currency' => ['nullable', 'string', 'max:10'],
             'merchant' => ['nullable', 'string', 'max:150'],
             'description' => ['nullable', 'string', 'max:500'],
-            'receipt' => ['nullable', 'file', 'max:10240'],
+            'receipt' => ['nullable', 'file', 'mimes:pdf,png,jpg,jpeg', 'max:10240'],
         ]);
 
         $emp = $request->user()?->employee;
         if (! $emp) {
-            return response()->json(['message' => 'Employee profile not linked.'], 422);
+            return response()->json(['message' => __('messages.employee.not_linked')], 422);
         }
 
         $receiptPath = null;

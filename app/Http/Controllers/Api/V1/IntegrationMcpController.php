@@ -91,6 +91,7 @@ class IntegrationMcpController extends Controller
         ]);
 
         $args = $validated['arguments'] ?? [];
+        $user = $request->user();
 
         return match ($validated['tool']) {
             'hrm.headcount_summary' => response()->json([
@@ -100,13 +101,21 @@ class IntegrationMcpController extends Controller
                     'total_employees' => Employee::count(),
                 ],
             ]),
-            'hrm.leave_balances' => response()->json([
-                'tool' => 'hrm.leave_balances',
-                'result' => LeaveBalance::with('leaveType:id,code,name_en,name_km')
-                    ->when(isset($args['employee_id']), fn ($q) => $q->where('employee_id', $args['employee_id']))
-                    ->limit(20)->get(),
-            ]),
-            default => response()->json(['message' => 'Unknown MCP tool: '.$validated['tool']], 404),
+            'hrm.leave_balances' => (function () use ($user, $args) {
+                $canManage = $user->hasPermission('leave.manage');
+                $empId = $canManage ? ($args['employee_id'] ?? null) : $user->employee?->id;
+                if (! $canManage && ! $empId) {
+                    return response()->json(['tool' => 'hrm.leave_balances', 'result' => []]);
+                }
+
+                return response()->json([
+                    'tool' => 'hrm.leave_balances',
+                    'result' => LeaveBalance::with('leaveType:id,code,name_en,name_km')
+                        ->when($empId, fn ($q) => $q->where('employee_id', $empId))
+                        ->limit(20)->get(),
+                ]);
+            })(),
+            default => response()->json(['message' => __('messages.crud.not_found')], 404),
         };
     }
 

@@ -188,7 +188,15 @@ class LeaveController extends Controller
     public function balances(Request $request): JsonResponse
     {
         $year = $request->integer('year', (int) now()->year);
-        $employeeId = $request->integer('employee_id') ?: $request->user()?->employee?->id;
+        $user = $request->user();
+        $canViewAll = $user->hasPermission('leave.manage') || $user->hasPermission('leave.approve');
+        $employeeId = $canViewAll
+            ? ($request->integer('employee_id') ?: $user->employee?->id)
+            : $user->employee?->id;
+
+        if (! $canViewAll && ! $employeeId) {
+            return response()->json(['data' => []]);
+        }
 
         $query = LeaveBalance::with(['leaveType:id,code,name_en,name_km,color,is_paid', 'employee:id,employee_code,first_name,last_name'])
             ->where('year', $year);
@@ -202,6 +210,8 @@ class LeaveController extends Controller
 
     public function requests(Request $request): JsonResponse
     {
+        $user = $request->user();
+        $canViewAll = $user->hasPermission('leave.manage') || $user->hasPermission('leave.approve');
         $query = LeaveRequest::with([
             'employee:id,employee_code,first_name,last_name,khmer_name,department_id',
             'employee.department:id,name',
@@ -209,8 +219,11 @@ class LeaveController extends Controller
             'approvals.approver:id,name',
         ]);
 
-        if ($request->boolean('mine') && $request->user()?->employee) {
-            $query->where('employee_id', $request->user()->employee->id);
+        if (! $canViewAll || $request->boolean('mine')) {
+            if (! $user->employee) {
+                return response()->json(['data' => []]);
+            }
+            $query->where('employee_id', $user->employee->id);
         }
         if ($status = $request->string('status')->toString()) {
             $query->where('status', $status);
@@ -233,12 +246,13 @@ class LeaveController extends Controller
             'reason' => ['nullable', 'string', 'max:1000'],
         ]);
 
-        $employee = isset($validated['employee_id'])
+        $canImpersonate = $request->user()->hasPermission('leave.manage') || $request->user()->hasPermission('employees.manage');
+        $employee = ($canImpersonate && isset($validated['employee_id']))
             ? Employee::findOrFail($validated['employee_id'])
             : $request->user()?->employee;
 
         if (! $employee) {
-            return response()->json(['message' => 'Employee profile not linked to user.'], 422);
+            return response()->json(['message' => __('messages.employee.not_linked')], 422);
         }
 
         $start = Carbon::parse($validated['start_date']);
@@ -311,10 +325,14 @@ class LeaveController extends Controller
         ]);
 
         if (! in_array($leaveRequest->status, ['pending_manager', 'pending_hr'], true)) {
-            return response()->json(['message' => 'This leave request is already finalized.'], 422);
+            return response()->json(['message' => __('messages.leave.already_finalized')], 422);
         }
 
         $stage = $leaveRequest->status === 'pending_manager' ? 'manager' : 'hr';
+
+        if ($stage === 'hr' && ! $request->user()->hasPermission('leave.approve_hr')) {
+            return response()->json(['message' => __('messages.auth.unauthorized')], 403);
+        }
 
         DB::transaction(function () use ($leaveRequest, $validated, $stage, $request) {
             $oldStatus = $leaveRequest->status;
@@ -363,8 +381,14 @@ class LeaveController extends Controller
 
     public function cancelRequest(Request $request, LeaveRequest $leaveRequest): JsonResponse
     {
+        $user = $request->user();
+        $isOwner = $user->employee && $leaveRequest->employee_id === $user->employee->id;
+        if (! $isOwner && ! $user->hasPermission('leave.manage')) {
+            return response()->json(['message' => __('messages.auth.unauthorized')], 403);
+        }
+
         if (! in_array($leaveRequest->status, ['pending_manager', 'pending_hr'], true)) {
-            return response()->json(['message' => 'Only pending leave requests can be cancelled.'], 422);
+            return response()->json(['message' => __('messages.leave.only_pending_cancel')], 422);
         }
 
         DB::transaction(function () use ($leaveRequest) {

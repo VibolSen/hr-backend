@@ -14,15 +14,39 @@ use Illuminate\Http\Request;
 
 class PerformanceController extends Controller
 {
-    public function overview(): JsonResponse
+    public function overview(Request $request): JsonResponse
     {
+        $user = $request->user();
+        $isHrOrMgr = $user->hasPermission('employees.manage') || $user->hasPermission('leave.approve');
+        $empId = $user->employee?->id;
+
+        $goals = Goal::with('employee:id,employee_code,first_name,last_name,khmer_name')
+            ->when(! $isHrOrMgr, fn ($q) => $empId ? $q->where('employee_id', $empId) : $q->whereRaw('1 = 0'))
+            ->orderByDesc('created_at')->get();
+
+        $feedback = ContinuousFeedback::with(['fromUser:id,name', 'toEmployee:id,first_name,last_name,khmer_name'])
+            ->when(! $isHrOrMgr, fn ($q) => $q->where('is_public', true)->orWhere('to_employee_id', $empId)->orWhere('from_user_id', $user->id))
+            ->orderByDesc('created_at')->limit(50)->get();
+
+        $reviews = PerformanceReview::with(['employee:id,employee_code,first_name,last_name,khmer_name,job_title', 'cycle:id,name_en,name_km'])
+            ->when(! $isHrOrMgr, fn ($q) => $empId ? $q->where('employee_id', $empId) : $q->whereRaw('1 = 0'))
+            ->orderByDesc('created_at')->get();
+
+        $pips = $isHrOrMgr
+            ? PerformanceImprovementPlan::with('employee:id,first_name,last_name,khmer_name')->orderByDesc('created_at')->get()
+            : collect();
+
+        $succession = $user->hasPermission('employees.manage')
+            ? SuccessionPlan::with(['incumbent:id,first_name,last_name', 'successor:id,first_name,last_name,job_title'])->get()
+            : collect();
+
         return response()->json([
-            'goals' => Goal::with('employee:id,employee_code,first_name,last_name,khmer_name')->orderByDesc('created_at')->get(),
-            'feedback' => ContinuousFeedback::with(['fromUser:id,name', 'toEmployee:id,first_name,last_name,khmer_name'])->orderByDesc('created_at')->limit(50)->get(),
+            'goals' => $goals,
+            'feedback' => $feedback,
             'cycles' => ReviewCycle::orderByDesc('start_date')->get(),
-            'reviews' => PerformanceReview::with(['employee:id,employee_code,first_name,last_name,khmer_name,job_title', 'cycle:id,name_en,name_km'])->orderByDesc('created_at')->get(),
-            'pips' => PerformanceImprovementPlan::with('employee:id,first_name,last_name,khmer_name')->orderByDesc('created_at')->get(),
-            'succession_plans' => SuccessionPlan::with(['incumbent:id,first_name,last_name', 'successor:id,first_name,last_name,job_title'])->get(),
+            'reviews' => $reviews,
+            'pips' => $pips,
+            'succession_plans' => $succession,
         ]);
     }
 
@@ -38,9 +62,13 @@ class PerformanceController extends Controller
             'due_date' => ['nullable', 'date'],
         ]);
 
-        $empId = $validated['employee_id'] ?? $request->user()?->employee?->id;
+        $canAssignOthers = $request->user()->hasPermission('employees.manage') || $request->user()->hasPermission('leave.approve');
+        $empId = ($canAssignOthers && isset($validated['employee_id']))
+            ? $validated['employee_id']
+            : $request->user()?->employee?->id;
+
         if (! $empId) {
-            return response()->json(['message' => 'Employee required.'], 422);
+            return response()->json(['message' => __('messages.employee.not_linked')], 422);
         }
 
         $goal = Goal::create([
@@ -54,6 +82,12 @@ class PerformanceController extends Controller
 
     public function updateGoalProgress(Request $request, Goal $goal): JsonResponse
     {
+        $user = $request->user();
+        $isOwner = $user->employee && $goal->employee_id === $user->employee->id;
+        if (! $isOwner && ! $user->hasPermission('employees.manage') && ! $user->hasPermission('leave.approve')) {
+            return response()->json(['message' => __('messages.auth.unauthorized')], 403);
+        }
+
         $validated = $request->validate([
             'progress_percent' => ['required', 'integer', 'min:0', 'max:100'],
             'status' => ['nullable', 'in:on_track,at_risk,completed'],
@@ -94,6 +128,14 @@ class PerformanceController extends Controller
             'potential_score' => ['required', 'numeric', 'min:1', 'max:5'],
             'summary' => ['nullable', 'string'],
         ]);
+
+        $user = $request->user();
+        if ($validated['review_type'] === 'manager' && ! $user->hasPermission('leave.approve') && ! $user->hasPermission('employees.manage')) {
+            return response()->json(['message' => __('messages.auth.unauthorized')], 403);
+        }
+        if ($validated['review_type'] === 'self' && $user->employee && $validated['employee_id'] !== $user->employee->id) {
+            return response()->json(['message' => __('messages.auth.unauthorized')], 403);
+        }
 
         $perf = (float) $validated['performance_score'];
         $pot = (float) $validated['potential_score'];

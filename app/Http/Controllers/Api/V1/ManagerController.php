@@ -18,27 +18,43 @@ class ManagerController extends Controller
 {
     public function overview(Request $request): JsonResponse
     {
-        $managerEmp = $request->user()?->employee;
+        $user = $request->user();
+        $isHr = $user->hasPermission('employees.manage');
+        $managerEmp = $user->employee;
 
         $teamQuery = Employee::with(['department:id,name', 'location:id,name', 'team:id,name'])
             ->where('employment_status', '!=', 'terminated');
 
-        if ($managerEmp && ! $request->user()->hasPermission('employees.manage')) {
-            $teamQuery->where('manager_id', $managerEmp->id);
+        if (! $isHr) {
+            if (! $managerEmp) {
+                $teamQuery->whereRaw('1 = 0');
+            } else {
+                $teamQuery->where('manager_id', $managerEmp->id);
+            }
         }
 
         $team = $teamQuery->orderBy('employee_code')->get();
+        $teamIds = $team->pluck('id')->all();
         $costCenters = CostCenter::where('is_active', true)->get();
 
         $pendingLeaves = LeaveRequest::with(['employee:id,employee_code,first_name,last_name,khmer_name', 'leaveType:id,name_en,name_km'])
-            ->whereIn('status', ['pending_manager', 'pending_hr'])->get();
+            ->whereIn('status', ['pending_manager', 'pending_hr'])
+            ->when(! $isHr, fn ($q) => $q->whereIn('employee_id', $teamIds))
+            ->get();
         $pendingOvertime = OvertimeRequest::with('employee:id,employee_code,first_name,last_name,khmer_name')
-            ->where('status', 'pending')->get();
+            ->where('status', 'pending')
+            ->when(! $isHr, fn ($q) => $q->whereIn('employee_id', $teamIds))
+            ->get();
         $pendingTimesheets = Timesheet::with('employee:id,employee_code,first_name,last_name,khmer_name')
-            ->where('status', 'submitted')->get();
+            ->where('status', 'submitted')
+            ->when(! $isHr, fn ($q) => $q->whereIn('employee_id', $teamIds))
+            ->get();
         $pendingExpenses = ExpenseClaim::with('employee:id,employee_code,first_name,last_name,khmer_name')
-            ->where('status', 'pending')->get();
+            ->where('status', 'pending')
+            ->when(! $isHr, fn ($q) => $q->whereIn('employee_id', $teamIds))
+            ->get();
         $changeRequests = EmployeeChangeRequest::with(['employee:id,employee_code,first_name,last_name,khmer_name', 'initiator:id,name'])
+            ->when(! $isHr, fn ($q) => $q->whereIn('employee_id', $teamIds))
             ->orderByDesc('created_at')->get();
 
         return response()->json([

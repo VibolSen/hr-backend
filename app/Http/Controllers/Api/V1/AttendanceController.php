@@ -39,10 +39,15 @@ class AttendanceController extends Controller
 
     public function logs(Request $request): JsonResponse
     {
+        $user = $request->user();
+        $canViewAll = $user->hasPermission('employees.manage') || $user->hasPermission('leave.approve');
         $query = AttendanceLog::with('employee:id,employee_code,first_name,last_name,khmer_name,department_id');
 
-        if ($request->boolean('mine') && $request->user()?->employee) {
-            $query->where('employee_id', $request->user()->employee->id);
+        if (! $canViewAll || $request->boolean('mine')) {
+            if (! $user->employee) {
+                return response()->json(['data' => []]);
+            }
+            $query->where('employee_id', $user->employee->id);
         }
         if ($date = $request->string('date')->toString()) {
             $query->whereDate('work_date', $date);
@@ -61,12 +66,13 @@ class AttendanceController extends Controller
             'notes' => ['nullable', 'string', 'max:255'],
         ]);
 
-        $employee = isset($validated['employee_id'])
+        $canImpersonate = $request->user()->hasPermission('employees.manage');
+        $employee = ($canImpersonate && isset($validated['employee_id']))
             ? Employee::findOrFail($validated['employee_id'])
             : $request->user()?->employee;
 
         if (! $employee) {
-            return response()->json(['message' => 'Employee profile not linked.'], 422);
+            return response()->json(['message' => __('messages.employee.not_linked')], 422);
         }
 
         $geoVerified = false;
@@ -103,7 +109,7 @@ class AttendanceController extends Controller
     {
         $employee = $request->user()?->employee;
         if (! $employee) {
-            return response()->json(['message' => 'Employee profile not linked.'], 422);
+            return response()->json(['message' => __('messages.employee.not_linked')], 422);
         }
 
         $log = AttendanceLog::where('employee_id', $employee->id)
@@ -111,7 +117,7 @@ class AttendanceController extends Controller
             ->first();
 
         if (! $log || ! $log->clock_in_at) {
-            return response()->json(['message' => 'No active clock-in found for today.'], 422);
+            return response()->json(['message' => __('messages.attendance.no_clock_in')], 422);
         }
 
         $now = now();
@@ -126,19 +132,26 @@ class AttendanceController extends Controller
         return response()->json(['message' => __('messages.crud.updated'), 'data' => $log->fresh()]);
     }
 
-    public function exceptions(): JsonResponse
+    public function exceptions(Request $request): JsonResponse
     {
-        $exceptions = AttendanceLog::with('employee:id,employee_code,first_name,last_name,khmer_name')
+        $user = $request->user();
+        $canViewAll = $user->hasPermission('employees.manage') || $user->hasPermission('leave.approve');
+
+        $query = AttendanceLog::with('employee:id,employee_code,first_name,last_name,khmer_name')
             ->where(function ($q) {
                 $q->where('late_minutes', '>', 0)
                     ->orWhereIn('status', ['late', 'missing_punch', 'absent'])
                     ->orWhere(fn ($q2) => $q2->whereNotNull('clock_in_at')->whereNull('clock_out_at')->whereDate('work_date', '<', today()));
-            })
-            ->orderByDesc('work_date')
-            ->limit(100)
-            ->get();
+            });
 
-        return response()->json(['data' => $exceptions]);
+        if (! $canViewAll) {
+            if (! $user->employee) {
+                return response()->json(['data' => []]);
+            }
+            $query->where('employee_id', $user->employee->id);
+        }
+
+        return response()->json(['data' => $query->orderByDesc('work_date')->limit(100)->get()]);
     }
 
     public function shifts(): JsonResponse
@@ -182,11 +195,20 @@ class AttendanceController extends Controller
         return response()->json(['message' => __('messages.crud.created'), 'data' => $assignment->load(['employee', 'shift'])], 201);
     }
 
-    public function overtimeRequests(): JsonResponse
+    public function overtimeRequests(Request $request): JsonResponse
     {
-        return response()->json([
-            'data' => OvertimeRequest::with('employee:id,employee_code,first_name,last_name,khmer_name')->orderByDesc('work_date')->get(),
-        ]);
+        $user = $request->user();
+        $canViewAll = $user->hasPermission('employees.manage') || $user->hasPermission('leave.approve');
+        $query = OvertimeRequest::with('employee:id,employee_code,first_name,last_name,khmer_name');
+
+        if (! $canViewAll) {
+            if (! $user->employee) {
+                return response()->json(['data' => []]);
+            }
+            $query->where('employee_id', $user->employee->id);
+        }
+
+        return response()->json(['data' => $query->orderByDesc('work_date')->get()]);
     }
 
     public function storeOvertime(Request $request): JsonResponse
@@ -200,7 +222,7 @@ class AttendanceController extends Controller
 
         $employee = $request->user()?->employee;
         if (! $employee) {
-            return response()->json(['message' => 'Employee profile not linked.'], 422);
+            return response()->json(['message' => __('messages.employee.not_linked')], 422);
         }
 
         $ot = OvertimeRequest::create([
@@ -225,11 +247,20 @@ class AttendanceController extends Controller
         return response()->json(['message' => __('messages.crud.updated'), 'data' => $overtimeRequest]);
     }
 
-    public function timesheets(): JsonResponse
+    public function timesheets(Request $request): JsonResponse
     {
-        return response()->json([
-            'data' => Timesheet::with(['employee:id,employee_code,first_name,last_name,khmer_name', 'entries'])->orderByDesc('week_start')->get(),
-        ]);
+        $user = $request->user();
+        $canViewAll = $user->hasPermission('employees.manage') || $user->hasPermission('leave.approve');
+        $query = Timesheet::with(['employee:id,employee_code,first_name,last_name,khmer_name', 'entries']);
+
+        if (! $canViewAll) {
+            if (! $user->employee) {
+                return response()->json(['data' => []]);
+            }
+            $query->where('employee_id', $user->employee->id);
+        }
+
+        return response()->json(['data' => $query->orderByDesc('week_start')->get()]);
     }
 
     public function storeTimesheet(Request $request): JsonResponse
@@ -247,7 +278,7 @@ class AttendanceController extends Controller
 
         $employee = $request->user()?->employee;
         if (! $employee) {
-            return response()->json(['message' => 'Employee profile not linked.'], 422);
+            return response()->json(['message' => __('messages.employee.not_linked')], 422);
         }
 
         $weekStart = Carbon::parse($validated['week_start'])->startOfWeek();
