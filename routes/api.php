@@ -1,0 +1,165 @@
+<?php
+
+use App\Http\Controllers\Api\V1\AuditLogController;
+use App\Http\Controllers\Api\V1\AuthController;
+use App\Http\Controllers\Api\V1\EmployeeController;
+use App\Http\Controllers\Api\V1\EssController;
+use App\Http\Controllers\Api\V1\LeaveController;
+use App\Http\Controllers\Api\V1\OrganizationController;
+use App\Http\Controllers\Api\V1\RbacController;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Facades\Storage;
+
+Route::get('/health', function () {
+    $dbOk = false;
+    $minioOk = false;
+
+    try {
+        DB::connection()->getPdo();
+        $dbOk = true;
+    } catch (\Throwable) {
+        $dbOk = false;
+    }
+
+    try {
+        Storage::disk('minio')->exists('.healthcheck');
+        $minioOk = true;
+    } catch (\Throwable) {
+        $minioOk = false;
+    }
+
+    $healthy = $dbOk && $minioOk;
+
+    return response()->json([
+        'status' => $healthy ? 'ok' : 'degraded',
+        'app' => config('app.name'),
+        'locale' => app()->getLocale(),
+        'services' => [
+            'database' => $dbOk ? 'connected' : 'error',
+            'minio' => $minioOk ? 'connected' : 'error',
+        ],
+    ], $healthy ? 200 : 503);
+});
+
+Route::prefix('v1')->group(function () {
+    // Public Auth & SSO
+    Route::post('/auth/register', [AuthController::class, 'register']);
+    Route::post('/auth/login', [AuthController::class, 'login']);
+    Route::get('/auth/sso/providers', [AuthController::class, 'ssoProviders']);
+    Route::get('/auth/sso/{driver}/authorize', [AuthController::class, 'ssoAuthorize']);
+
+    Route::middleware('auth:sanctum')->group(function () {
+        // Auth, Preferences (en/km locale) & MFA
+        Route::get('/auth/me', [AuthController::class, 'me']);
+        Route::post('/auth/logout', [AuthController::class, 'logout']);
+        Route::patch('/auth/preferences', [AuthController::class, 'updatePreferences']);
+        Route::post('/auth/mfa/setup', [AuthController::class, 'setupMfa']);
+        Route::post('/auth/mfa/enable', [AuthController::class, 'enableMfa']);
+        Route::post('/auth/mfa/disable', [AuthController::class, 'disableMfa']);
+
+        // RBAC & SSO Admin
+        Route::prefix('rbac')->group(function () {
+            Route::get('/roles', [RbacController::class, 'roles'])->middleware('permission:rbac.view');
+            Route::post('/roles', [RbacController::class, 'storeRole'])->middleware('permission:rbac.manage');
+            Route::put('/roles/{role}', [RbacController::class, 'updateRole'])->middleware('permission:rbac.manage');
+            Route::delete('/roles/{role}', [RbacController::class, 'destroyRole'])->middleware('permission:rbac.manage');
+            Route::get('/permissions', [RbacController::class, 'permissions'])->middleware('permission:rbac.view');
+            Route::get('/users', [RbacController::class, 'users'])->middleware('permission:rbac.view');
+            Route::put('/users/{user}/roles', [RbacController::class, 'assignUserRoles'])->middleware('permission:rbac.manage');
+            Route::get('/sso-providers', [RbacController::class, 'listSsoProviders'])->middleware('permission:rbac.view');
+            Route::post('/sso-providers', [RbacController::class, 'upsertSsoProvider'])->middleware('permission:rbac.manage');
+        });
+
+        // Organization Structure
+        Route::prefix('organization')->group(function () {
+            Route::get('/org-chart', [OrganizationController::class, 'orgChart']);
+
+            Route::get('/locations', [OrganizationController::class, 'locations']);
+            Route::post('/locations', [OrganizationController::class, 'storeLocation'])->middleware('permission:organization.manage');
+            Route::put('/locations/{location}', [OrganizationController::class, 'updateLocation'])->middleware('permission:organization.manage');
+            Route::delete('/locations/{location}', [OrganizationController::class, 'destroyLocation'])->middleware('permission:organization.manage');
+
+            Route::get('/cost-centers', [OrganizationController::class, 'costCenters']);
+            Route::post('/cost-centers', [OrganizationController::class, 'storeCostCenter'])->middleware('permission:organization.manage');
+            Route::put('/cost-centers/{costCenter}', [OrganizationController::class, 'updateCostCenter'])->middleware('permission:organization.manage');
+            Route::delete('/cost-centers/{costCenter}', [OrganizationController::class, 'destroyCostCenter'])->middleware('permission:organization.manage');
+
+            Route::get('/departments', [OrganizationController::class, 'departments']);
+            Route::post('/departments', [OrganizationController::class, 'storeDepartment'])->middleware('permission:organization.manage');
+            Route::put('/departments/{department}', [OrganizationController::class, 'updateDepartment'])->middleware('permission:organization.manage');
+            Route::delete('/departments/{department}', [OrganizationController::class, 'destroyDepartment'])->middleware('permission:organization.manage');
+
+            Route::get('/teams', [OrganizationController::class, 'teams']);
+            Route::post('/teams', [OrganizationController::class, 'storeTeam'])->middleware('permission:organization.manage');
+            Route::put('/teams/{team}', [OrganizationController::class, 'updateTeam'])->middleware('permission:organization.manage');
+            Route::delete('/teams/{team}', [OrganizationController::class, 'destroyTeam'])->middleware('permission:organization.manage');
+        });
+
+        // Core HR Employees, Custom Fields, Bulk Import/Export
+        Route::get('/employees/export', [EmployeeController::class, 'exportCsv'])->middleware('permission:employees.view');
+        Route::post('/employees/import', [EmployeeController::class, 'bulkImport'])->middleware('permission:employees.manage');
+        Route::get('/custom-fields', [EmployeeController::class, 'customFields']);
+        Route::post('/custom-fields', [EmployeeController::class, 'storeCustomField'])->middleware('permission:employees.manage');
+        Route::delete('/custom-fields/{customField}', [EmployeeController::class, 'destroyCustomField'])->middleware('permission:employees.manage');
+
+        Route::get('/employees', [EmployeeController::class, 'index'])->middleware('permission:employees.view');
+        Route::post('/employees', [EmployeeController::class, 'store'])->middleware('permission:employees.manage');
+        Route::get('/employees/{employee}', [EmployeeController::class, 'show'])->middleware('permission:employees.view');
+        Route::put('/employees/{employee}', [EmployeeController::class, 'update'])->middleware('permission:employees.manage');
+        Route::delete('/employees/{employee}', [EmployeeController::class, 'destroy'])->middleware('permission:employees.manage');
+        Route::post('/employees/{employee}/contacts', [EmployeeController::class, 'addContact'])->middleware('permission:employees.manage');
+        Route::delete('/employees/{employee}/contacts/{contact}', [EmployeeController::class, 'deleteContact'])->middleware('permission:employees.manage');
+        Route::post('/employees/{employee}/histories', [EmployeeController::class, 'addHistory'])->middleware('permission:employees.manage');
+        Route::post('/employees/{employee}/documents', [EmployeeController::class, 'uploadDocument'])->middleware('permission:employees.manage');
+
+        // Audit Logs
+        Route::get('/audit-logs', [AuditLogController::class, 'index'])->middleware('permission:audit.view');
+        Route::get('/audit-logs/summary', [AuditLogController::class, 'summary'])->middleware('permission:audit.view');
+
+        // Leave & Time Management
+        Route::prefix('leave')->group(function () {
+            Route::get('/types', [LeaveController::class, 'leaveTypes']);
+            Route::post('/types', [LeaveController::class, 'storeLeaveType'])->middleware('permission:leave.manage');
+            Route::put('/types/{leaveType}', [LeaveController::class, 'updateLeaveType'])->middleware('permission:leave.manage');
+
+            Route::get('/policies', [LeaveController::class, 'policies']);
+            Route::post('/policies', [LeaveController::class, 'storePolicy'])->middleware('permission:leave.manage');
+            Route::delete('/policies/{leavePolicy}', [LeaveController::class, 'destroyPolicy'])->middleware('permission:leave.manage');
+
+            Route::get('/holidays', [LeaveController::class, 'holidays']);
+            Route::post('/holidays', [LeaveController::class, 'storeHoliday'])->middleware('permission:leave.manage');
+            Route::delete('/holidays/{publicHoliday}', [LeaveController::class, 'destroyHoliday'])->middleware('permission:leave.manage');
+
+            Route::post('/accrual/run', [LeaveController::class, 'runAccrual'])->middleware('permission:leave.manage');
+            Route::get('/balances', [LeaveController::class, 'balances']);
+            Route::get('/calendar', [LeaveController::class, 'teamCalendar']);
+
+            Route::get('/requests', [LeaveController::class, 'requests']);
+            Route::post('/requests', [LeaveController::class, 'storeRequest']);
+            Route::post('/requests/{leaveRequest}/decide', [LeaveController::class, 'decideRequest'])->middleware('permission:leave.approve');
+            Route::post('/requests/{leaveRequest}/cancel', [LeaveController::class, 'cancelRequest']);
+        });
+
+        // Employee Self-Service (ESS) & HR Help Desk
+        Route::prefix('ess')->group(function () {
+            Route::get('/dashboard', [EssController::class, 'dashboard']);
+            Route::get('/profile-requests', [EssController::class, 'profileChangeRequests']);
+            Route::post('/profile-requests', [EssController::class, 'submitProfileChange']);
+            Route::post('/profile-requests/{profileChangeRequest}/review', [EssController::class, 'reviewProfileChange'])->middleware('permission:employees.manage');
+
+            Route::get('/announcements', [EssController::class, 'announcements']);
+            Route::post('/announcements', [EssController::class, 'storeAnnouncement'])->middleware('permission:ess.manage');
+
+            Route::get('/policies', [EssController::class, 'policies']);
+            Route::post('/policies/{hrPolicy}/acknowledge', [EssController::class, 'acknowledgePolicy']);
+
+            Route::get('/knowledge-base', [EssController::class, 'knowledgeBase']);
+
+            Route::get('/tickets', [EssController::class, 'tickets']);
+            Route::post('/tickets', [EssController::class, 'storeTicket']);
+            Route::patch('/tickets/{helpdeskTicket}', [EssController::class, 'updateTicket'])->middleware('permission:ess.manage');
+            Route::post('/tickets/{helpdeskTicket}/comments', [EssController::class, 'addTicketComment']);
+        });
+    });
+});
