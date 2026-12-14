@@ -1,11 +1,16 @@
 <?php
 
+use App\Http\Controllers\Api\V1\AttendanceController;
 use App\Http\Controllers\Api\V1\AuditLogController;
 use App\Http\Controllers\Api\V1\AuthController;
+use App\Http\Controllers\Api\V1\DocumentController;
 use App\Http\Controllers\Api\V1\EmployeeController;
 use App\Http\Controllers\Api\V1\EssController;
 use App\Http\Controllers\Api\V1\LeaveController;
+use App\Http\Controllers\Api\V1\ManagerController;
+use App\Http\Controllers\Api\V1\OnboardingController;
 use App\Http\Controllers\Api\V1\OrganizationController;
+use App\Http\Controllers\Api\V1\PayrollController;
 use App\Http\Controllers\Api\V1\RbacController;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
@@ -160,6 +165,81 @@ Route::prefix('v1')->group(function () {
             Route::post('/tickets', [EssController::class, 'storeTicket']);
             Route::patch('/tickets/{helpdeskTicket}', [EssController::class, 'updateTicket'])->middleware('permission:ess.manage');
             Route::post('/tickets/{helpdeskTicket}/comments', [EssController::class, 'addTicketComment']);
+        });
+
+        // Phase 2: Attendance, Shifts, Overtime & Timesheets (Tasks 9-10)
+        Route::prefix('attendance')->group(function () {
+            Route::get('/geo-fences', [AttendanceController::class, 'geoFences']);
+            Route::post('/geo-fences', [AttendanceController::class, 'storeGeoFence'])->middleware('permission:organization.manage');
+            Route::get('/logs', [AttendanceController::class, 'logs']);
+            Route::post('/clock-in', [AttendanceController::class, 'clockIn']);
+            Route::post('/clock-out', [AttendanceController::class, 'clockOut']);
+            Route::get('/exceptions', [AttendanceController::class, 'exceptions']);
+
+            Route::get('/shifts', [AttendanceController::class, 'shifts']);
+            Route::post('/shifts', [AttendanceController::class, 'storeShift'])->middleware('permission:organization.manage');
+            Route::post('/shifts/assign', [AttendanceController::class, 'assignShift'])->middleware('permission:organization.manage');
+
+            Route::get('/overtime', [AttendanceController::class, 'overtimeRequests']);
+            Route::post('/overtime', [AttendanceController::class, 'storeOvertime']);
+            Route::post('/overtime/{overtimeRequest}/decide', [AttendanceController::class, 'decideOvertime'])->middleware('permission:leave.approve');
+
+            Route::get('/timesheets', [AttendanceController::class, 'timesheets']);
+            Route::post('/timesheets', [AttendanceController::class, 'storeTimesheet']);
+            Route::post('/timesheets/{timesheet}/decide', [AttendanceController::class, 'decideTimesheet'])->middleware('permission:leave.approve');
+        });
+
+        // Phase 2: Onboarding & Offboarding (Tasks 11-12)
+        Route::prefix('lifecycle')->group(function () {
+            Route::get('/onboarding/templates', [OnboardingController::class, 'templates']);
+            Route::get('/onboarding/cases', [OnboardingController::class, 'cases']);
+            Route::post('/onboarding/cases', [OnboardingController::class, 'storeCase'])->middleware('permission:employees.manage');
+            Route::post('/onboarding/tasks/{onboardingTask}/toggle', [OnboardingController::class, 'toggleTask']);
+            Route::patch('/onboarding/provisioning/{provisioningRequest}', [OnboardingController::class, 'updateProvisioning'])->middleware('permission:employees.manage');
+
+            Route::get('/offboarding/cases', [OnboardingController::class, 'offboardingCases']);
+            Route::post('/offboarding/cases', [OnboardingController::class, 'storeOffboarding'])->middleware('permission:employees.manage');
+            Route::patch('/offboarding/cases/{offboardingCase}', [OnboardingController::class, 'updateOffboarding'])->middleware('permission:employees.manage');
+            Route::post('/offboarding/assets/{assetReturn}/return', [OnboardingController::class, 'markAssetReturned'])->middleware('permission:employees.manage');
+            Route::post('/offboarding/auto-deactivate', [OnboardingController::class, 'runAutoDeactivation'])->middleware('permission:employees.manage');
+        });
+
+        // Phase 2: Document & Policy Management + E-Signature (Task 13)
+        Route::prefix('documents')->group(function () {
+            Route::get('/templates', [DocumentController::class, 'templates']);
+            Route::post('/templates', [DocumentController::class, 'storeTemplate'])->middleware('permission:employees.manage');
+            Route::get('/', [DocumentController::class, 'index']);
+            Route::post('/', [DocumentController::class, 'store'])->middleware('permission:employees.manage');
+            Route::post('/{hrDocument}/versions', [DocumentController::class, 'uploadVersion'])->middleware('permission:employees.manage');
+            Route::get('/signatures', [DocumentController::class, 'signatureRequests']);
+            Route::post('/signatures/{signatureRequest}/sign', [DocumentController::class, 'sign']);
+        });
+
+        // Phase 2: Manager Self-Service (Task 14)
+        Route::prefix('manager')->group(function () {
+            Route::get('/overview', [ManagerController::class, 'overview']);
+            Route::post('/change-requests', [ManagerController::class, 'initiateChange'])->middleware('permission:leave.approve');
+            Route::post('/change-requests/{employeeChangeRequest}/decide', [ManagerController::class, 'decideChange'])->middleware('permission:employees.manage');
+        });
+
+        // Phase 2: Payroll, Compensation Reviews, Benefits & Expenses (Tasks 15-16)
+        Route::prefix('payroll')->group(function () {
+            Route::get('/structures', [PayrollController::class, 'structures']);
+            Route::post('/structures', [PayrollController::class, 'storeStructure'])->middleware('permission:payroll.manage');
+            Route::get('/runs', [PayrollController::class, 'runs']);
+            Route::post('/runs/process', [PayrollController::class, 'processRun'])->middleware('permission:payroll.manage');
+            Route::get('/payslips', [PayrollController::class, 'payslips']);
+
+            Route::get('/review-cycles', [PayrollController::class, 'reviewCycles']);
+            Route::post('/merit-proposals', [PayrollController::class, 'storeProposal'])->middleware('permission:leave.approve');
+            Route::post('/merit-proposals/{meritProposal}/decide', [PayrollController::class, 'decideProposal'])->middleware('permission:payroll.manage');
+
+            Route::get('/benefits', [PayrollController::class, 'benefitPlans']);
+            Route::post('/benefits/{benefitPlan}/enroll', [PayrollController::class, 'enrollBenefit']);
+
+            Route::get('/expenses', [PayrollController::class, 'expenses']);
+            Route::post('/expenses', [PayrollController::class, 'storeExpense']);
+            Route::post('/expenses/{expenseClaim}/decide', [PayrollController::class, 'decideExpense'])->middleware('permission:leave.approve');
         });
     });
 });

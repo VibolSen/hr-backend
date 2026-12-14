@@ -341,5 +341,7 @@ class DatabaseSeeder extends Seeder
             'description' => 'Could HR confirm the required documents for updating my NSSF card?',
             'status' => 'open',
         ]);
+
+        $this->call(Phase2Seeder::class);
     }
 }
