@@ -12,6 +12,7 @@ use App\Models\OfferLetter;
 use App\Services\AuditLogService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 
 class RecruitmentController extends Controller
@@ -21,6 +22,59 @@ class RecruitmentController extends Controller
         return response()->json([
             'data' => JobPosting::where('status', 'open')->orderByDesc('published_at')->get(),
         ]);
+    }
+
+    public function publicApply(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'job_posting_id' => ['required', 'integer', 'exists:job_postings,id'],
+            'full_name' => ['required', 'string', 'max:150'],
+            'email' => ['required', 'email', 'max:191'],
+            'phone' => ['nullable', 'string', 'max:40'],
+            'notes' => ['nullable', 'string', 'max:2000'],
+            'resume' => ['nullable', 'file', 'mimes:pdf,doc,docx', 'max:5120'],
+        ]);
+
+        $posting = JobPosting::findOrFail($validated['job_posting_id']);
+        if ($posting->status !== 'open') {
+            return response()->json(['message' => __('messages.careers.posting_closed')], 422);
+        }
+
+        $resumePath = null;
+        if ($request->hasFile('resume')) {
+            $disk = config('filesystems.default', 'minio');
+            $file = $request->file('resume');
+            $ext = strtolower($file->getClientOriginalExtension() ?: 'pdf');
+            $filename = 'cv_'.Str::random(12).'.'.$ext;
+            Storage::disk($disk)->putFileAs("resumes/{$posting->id}", $file, $filename);
+            $resumePath = "resumes/{$posting->id}/{$filename}";
+        }
+
+        $candidate = Candidate::updateOrCreate(
+            ['email' => $validated['email']],
+            array_filter([
+                'full_name' => $validated['full_name'],
+                'phone' => $validated['phone'] ?? null,
+                'source' => 'career_page',
+                'resume_path' => $resumePath,
+            ], fn ($v) => $v !== null)
+        );
+
+        $application = Application::firstOrCreate(
+            [
+                'job_posting_id' => $posting->id,
+                'candidate_id' => $candidate->id,
+            ],
+            [
+                'stage' => 'screening',
+                'notes' => $validated['notes'] ?? null,
+            ]
+        );
+
+        return response()->json([
+            'message' => __('messages.careers.applied'),
+            'data' => $application->load('candidate:id,full_name,email,resume_path'),
+        ], 201);
     }
 
     public function overview(): JsonResponse
@@ -72,6 +126,31 @@ class RecruitmentController extends Controller
         AuditLogService::record('created', $req, null, $req->toArray());
 
         return response()->json(['message' => __('messages.crud.created'), 'data' => $req], 201);
+    }
+
+    public function updateRequisition(Request $request, JobRequisition $jobRequisition): JsonResponse
+    {
+        $validated = $request->validate([
+            'title' => ['sometimes', 'required', 'string', 'max:180'],
+            'headcount' => ['sometimes', 'integer', 'min:1'],
+            'employment_type' => ['sometimes', 'in:full_time,part_time,contract,intern'],
+            'justification' => ['sometimes', 'nullable', 'string'],
+        ]);
+
+        $old = $jobRequisition->toArray();
+        $jobRequisition->update($validated);
+        AuditLogService::record('updated', $jobRequisition, $old, $jobRequisition->toArray());
+
+        return response()->json(['message' => __('messages.crud.updated'), 'data' => $jobRequisition->fresh()]);
+    }
+
+    public function destroyRequisition(JobRequisition $jobRequisition): JsonResponse
+    {
+        $old = $jobRequisition->toArray();
+        $jobRequisition->delete();
+        AuditLogService::record('deleted', $jobRequisition, $old, null);
+
+        return response()->json(['message' => __('messages.crud.deleted')]);
     }
 
     public function approveRequisition(Request $request, JobRequisition $jobRequisition): JsonResponse

@@ -13,6 +13,13 @@ return [
         'mfa_disabled' => 'Multi-factor authentication has been disabled.',
         'sso_not_configured' => 'This SSO provider is not enabled.',
         'unauthorized' => 'You do not have permission to perform this action.',
+        'reset_link_sent' => 'If an account matches that email, password reset instructions have been issued.',
+        'reset_token_invalid' => 'Invalid or expired password reset token.',
+        'password_reset_success' => 'Your password has been reset. You may now sign in.',
+    ],
+    'careers' => [
+        'applied' => 'Your application has been submitted successfully.',
+        'posting_closed' => 'This job posting is no longer accepting applications.',
     ],
     'locale' => [
         'updated' => 'Language preference updated successfully.',

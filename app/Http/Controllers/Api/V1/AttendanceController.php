@@ -45,15 +45,27 @@ class AttendanceController extends Controller
 
         if (! $canViewAll || $request->boolean('mine')) {
             if (! $user->employee) {
-                return response()->json(['data' => []]);
+                return response()->json(['data' => [], 'current_page' => 1, 'last_page' => 1, 'total' => 0, 'per_page' => 20]);
             }
             $query->where('employee_id', $user->employee->id);
         }
         if ($date = $request->string('date')->toString()) {
             $query->whereDate('work_date', $date);
         }
+        if ($status = $request->string('status')->toString()) {
+            $query->where('status', $status);
+        }
+        if ($search = $request->string('search')->trim()->toString()) {
+            $query->whereHas('employee', function ($q) use ($search) {
+                $q->where('first_name', 'like', "%{$search}%")
+                    ->orWhere('last_name', 'like', "%{$search}%")
+                    ->orWhere('employee_code', 'like', "%{$search}%");
+            });
+        }
 
-        return response()->json(['data' => $query->orderByDesc('work_date')->limit(100)->get()]);
+        $perPage = min(max($request->integer('per_page', 20), 1), 100);
+
+        return response()->json($query->orderByDesc('work_date')->paginate($perPage));
     }
 
     public function clockIn(Request $request): JsonResponse

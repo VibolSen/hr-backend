@@ -164,12 +164,24 @@ class PayrollController extends Controller
 
         if (! $canManage || $request->boolean('mine')) {
             if (! $user->employee) {
-                return response()->json(['data' => []]);
+                return response()->json(['data' => [], 'current_page' => 1, 'last_page' => 1, 'total' => 0, 'per_page' => 20]);
             }
             $query->where('employee_id', $user->employee->id);
         }
+        if ($status = $request->string('status')->toString()) {
+            $query->where('status', $status);
+        }
+        if ($search = $request->string('search')->trim()->toString()) {
+            $query->whereHas('employee', function ($q) use ($search) {
+                $q->where('first_name', 'like', "%{$search}%")
+                    ->orWhere('last_name', 'like', "%{$search}%")
+                    ->orWhere('employee_code', 'like', "%{$search}%");
+            });
+        }
 
-        return response()->json(['data' => $query->orderByDesc('created_at')->get()]);
+        $perPage = min(max($request->integer('per_page', 20), 1), 100);
+
+        return response()->json($query->orderByDesc('created_at')->paginate($perPage));
     }
 
     // Compensation Reviews, Benefits & Expenses (Task 16)

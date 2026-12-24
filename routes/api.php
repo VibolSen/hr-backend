@@ -58,10 +58,13 @@ Route::prefix('v1')->group(function () {
     // Public Auth, SSO & Public Career Portal
     Route::post('/auth/register', [AuthController::class, 'register'])->middleware('throttle:10,1');
     Route::post('/auth/login', [AuthController::class, 'login'])->middleware('throttle:10,1');
+    Route::post('/auth/forgot-password', [AuthController::class, 'forgotPassword'])->middleware('throttle:10,1');
+    Route::post('/auth/reset-password', [AuthController::class, 'resetPassword'])->middleware('throttle:10,1');
     Route::get('/auth/sso/providers', [AuthController::class, 'ssoProviders']);
     Route::get('/auth/sso/{driver}/authorize', [AuthController::class, 'ssoAuthorize']);
     Route::get('/auth/avatar/{user}', [AuthController::class, 'showAvatar']);
     Route::get('/careers', [RecruitmentController::class, 'publicCareers']);
+    Route::post('/careers/apply', [RecruitmentController::class, 'publicApply'])->middleware('throttle:10,1');
 
     Route::middleware('auth:sanctum')->group(function () {
         // Auth, Profile CRUD, Avatar (MinIO), Preferences (en/km locale), Password, Sessions & MFA
@@ -263,6 +266,8 @@ Route::prefix('v1')->group(function () {
         Route::prefix('recruitment')->group(function () {
             Route::get('/overview', [RecruitmentController::class, 'overview'])->middleware('permission:employees.manage');
             Route::post('/requisitions', [RecruitmentController::class, 'storeRequisition'])->middleware('permission:employees.manage');
+            Route::put('/requisitions/{jobRequisition}', [RecruitmentController::class, 'updateRequisition'])->middleware('permission:employees.manage');
+            Route::delete('/requisitions/{jobRequisition}', [RecruitmentController::class, 'destroyRequisition'])->middleware('permission:employees.manage');
             Route::post('/requisitions/{jobRequisition}/approve', [RecruitmentController::class, 'approveRequisition'])->middleware('permission:employees.manage');
             Route::post('/candidates', [RecruitmentController::class, 'storeCandidate'])->middleware('permission:employees.manage');
             Route::post('/applications/{application}/stage', [RecruitmentController::class, 'moveStage'])->middleware('permission:employees.manage');
@@ -284,6 +289,9 @@ Route::prefix('v1')->group(function () {
         // Phase 3: Learning & Development (Tasks 22-23)
         Route::prefix('learning')->group(function () {
             Route::get('/overview', [LearningController::class, 'overview']);
+            Route::post('/courses', [LearningController::class, 'storeCourse'])->middleware('permission:employees.manage');
+            Route::put('/courses/{course}', [LearningController::class, 'updateCourse'])->middleware('permission:employees.manage');
+            Route::delete('/courses/{course}', [LearningController::class, 'destroyCourse'])->middleware('permission:employees.manage');
             Route::post('/courses/{course}/enroll', [LearningController::class, 'enroll']);
             Route::patch('/enrollments/{courseEnrollment}', [LearningController::class, 'updateProgress']);
             Route::post('/idps', [LearningController::class, 'storeIdp']);

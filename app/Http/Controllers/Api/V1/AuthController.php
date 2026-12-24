@@ -11,6 +11,7 @@ use App\Services\AuditLogService;
 use App\Services\TotpService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -122,6 +123,68 @@ class AuthController extends Controller
         $request->user()->currentAccessToken()?->delete();
 
         return response()->json(['message' => __('messages.auth.logout_success')]);
+    }
+
+    public function forgotPassword(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'email' => ['required', 'email'],
+        ]);
+
+        $user = User::where('email', $validated['email'])->first();
+        $plainToken = null;
+
+        if ($user) {
+            $plainToken = Str::random(48);
+            DB::table('password_reset_tokens')->updateOrInsert(
+                ['email' => $user->email],
+                [
+                    'token' => Hash::make($plainToken),
+                    'created_at' => now(),
+                ]
+            );
+            AuditLogService::record('password_reset_requested', $user, null, ['email' => $user->email], $user->id);
+        }
+
+        $payload = ['message' => __('messages.auth.reset_link_sent')];
+        if ($plainToken && ! app()->isProduction()) {
+            $payload['reset_token'] = $plainToken;
+        }
+
+        return response()->json($payload);
+    }
+
+    public function resetPassword(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'email' => ['required', 'email'],
+            'token' => ['required', 'string'],
+            'password' => ['required', 'string', 'min:8', 'confirmed'],
+        ]);
+
+        $record = DB::table('password_reset_tokens')->where('email', $validated['email'])->first();
+        if (! $record || ! Hash::check($validated['token'], $record->token)) {
+            return response()->json(['message' => __('messages.auth.reset_token_invalid')], 422);
+        }
+
+        if ($record->created_at && now()->diffInMinutes($record->created_at) > 60) {
+            DB::table('password_reset_tokens')->where('email', $validated['email'])->delete();
+
+            return response()->json(['message' => __('messages.auth.reset_token_invalid')], 422);
+        }
+
+        $user = User::where('email', $validated['email'])->first();
+        if (! $user) {
+            return response()->json(['message' => __('messages.auth.reset_token_invalid')], 422);
+        }
+
+        $user->update(['password' => $validated['password']]);
+        $user->tokens()->delete();
+        DB::table('password_reset_tokens')->where('email', $validated['email'])->delete();
+
+        AuditLogService::record('password_reset_completed', $user, null, ['email' => $user->email], $user->id);
+
+        return response()->json(['message' => __('messages.auth.password_reset_success')]);
     }
 
     public function updatePreferences(Request $request): JsonResponse

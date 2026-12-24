@@ -109,4 +109,51 @@ class LearningController extends Controller
 
         return response()->json(['message' => __('messages.crud.created'), 'data' => $cert], 201);
     }
+
+    public function storeCourse(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'code' => ['required', 'string', 'max:40', 'unique:courses,code'],
+            'title_en' => ['required', 'string', 'max:180'],
+            'title_km' => ['nullable', 'string', 'max:180'],
+            'provider' => ['nullable', 'string', 'max:120'],
+            'delivery_type' => ['nullable', 'in:online,in_person,hybrid,self_paced'],
+            'duration_hours' => ['nullable', 'integer', 'min:1'],
+            'cost' => ['nullable', 'numeric', 'min:0'],
+        ]);
+
+        $course = Course::create([
+            ...$validated,
+            'provider' => $validated['provider'] ?? 'Internal Academy',
+            'delivery_type' => $validated['delivery_type'] ?? 'online',
+            'duration_hours' => $validated['duration_hours'] ?? 4,
+            'cost' => $validated['cost'] ?? 0,
+            'is_active' => true,
+        ]);
+
+        return response()->json(['message' => __('messages.crud.created'), 'data' => $course], 201);
+    }
+
+    public function updateCourse(Request $request, Course $course): JsonResponse
+    {
+        $validated = $request->validate([
+            'title_en' => ['sometimes', 'required', 'string', 'max:180'],
+            'title_km' => ['sometimes', 'nullable', 'string', 'max:180'],
+            'provider' => ['sometimes', 'nullable', 'string', 'max:120'],
+            'duration_hours' => ['sometimes', 'integer', 'min:1'],
+            'cost' => ['sometimes', 'numeric', 'min:0'],
+            'is_active' => ['sometimes', 'boolean'],
+        ]);
+
+        $course->update($validated);
+
+        return response()->json(['message' => __('messages.crud.updated'), 'data' => $course->fresh()]);
+    }
+
+    public function destroyCourse(Course $course): JsonResponse
+    {
+        $course->delete();
+
+        return response()->json(['message' => __('messages.crud.deleted')]);
+    }
 }
