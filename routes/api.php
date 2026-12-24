@@ -9,6 +9,7 @@ use App\Http\Controllers\Api\V1\DashboardController;
 use App\Http\Controllers\Api\V1\DocumentController;
 use App\Http\Controllers\Api\V1\EmployeeController;
 use App\Http\Controllers\Api\V1\EngagementController;
+use App\Http\Controllers\Api\V1\EnterpriseController;
 use App\Http\Controllers\Api\V1\EssController;
 use App\Http\Controllers\Api\V1\IntegrationMcpController;
 use App\Http\Controllers\Api\V1\LearningController;
@@ -64,6 +65,7 @@ Route::prefix('v1')->group(function () {
     Route::get('/auth/sso/providers', [AuthController::class, 'ssoProviders']);
     Route::get('/auth/sso/{driver}/authorize', [AuthController::class, 'ssoAuthorize']);
     Route::get('/auth/avatar/{user}', [AuthController::class, 'showAvatar']);
+    Route::get('/company/logo', [EnterpriseController::class, 'showCompanyLogo']);
     Route::get('/careers', [RecruitmentController::class, 'publicCareers']);
     Route::post('/careers/apply', [RecruitmentController::class, 'publicApply'])->middleware('throttle:10,1');
 
@@ -370,5 +372,23 @@ Route::prefix('v1')->group(function () {
         });
         Route::get('/mcp/tools', [IntegrationMcpController::class, 'mcpTools']);
         Route::post('/mcp/call', [IntegrationMcpController::class, 'mcpCall']);
+
+        // Phase 8: Company Branding, Notification Channels, Asset Registry & Global Search (Tasks 37, 38, 40, 41)
+        Route::get('/settings/company', [EnterpriseController::class, 'companySettings']);
+        Route::put('/settings/company', [EnterpriseController::class, 'updateCompanySettings'])->middleware('permission:rbac.manage');
+        Route::post('/settings/company/logo', [EnterpriseController::class, 'uploadCompanyLogo'])->middleware('permission:rbac.manage');
+
+        Route::get('/settings/notification-channels', [EnterpriseController::class, 'notificationChannels'])->middleware('permission:rbac.manage');
+        Route::put('/settings/notification-channels/{channel}', [EnterpriseController::class, 'updateNotificationChannel'])->middleware('permission:rbac.manage');
+        Route::get('/auth/notification-preferences', [EnterpriseController::class, 'userNotificationPreferences']);
+        Route::put('/auth/notification-preferences', [EnterpriseController::class, 'updateUserNotificationPreferences']);
+
+        Route::get('/assets', [EnterpriseController::class, 'assets']);
+        Route::post('/assets', [EnterpriseController::class, 'storeAsset'])->middleware('permission:employees.manage');
+        Route::post('/assets/{companyAsset}/assign', [EnterpriseController::class, 'assignAsset'])->middleware('permission:employees.manage');
+        Route::post('/assets/{companyAsset}/return', [EnterpriseController::class, 'returnAsset'])->middleware('permission:employees.manage');
+        Route::delete('/assets/{companyAsset}', [EnterpriseController::class, 'destroyAsset'])->middleware('permission:employees.manage');
+
+        Route::get('/search', [EnterpriseController::class, 'globalSearch']);
     });
 });
