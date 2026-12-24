@@ -66,7 +66,7 @@ class EnterpriseController extends Controller
     public function uploadCompanyLogo(Request $request): JsonResponse
     {
         $request->validate([
-            'logo' => ['required', 'file', 'image', 'mimes:jpg,jpeg,png,webp,svg', 'max:4096'],
+            'logo' => ['required', 'file', 'image', 'mimes:jpg,jpeg,png,webp', 'max:4096'],
         ]);
 
         $settings = CompanySetting::firstOrCreate([], ['name_en' => 'HRM System']);
@@ -105,6 +105,7 @@ class EnterpriseController extends Controller
 
         return Storage::disk($disk)->response($settings->logo_path, null, [
             'Cache-Control' => 'public, max-age=86400',
+            'X-Content-Type-Options' => 'nosniff',
         ]);
     }
 
@@ -264,11 +265,23 @@ class EnterpriseController extends Controller
             })->limit(5)->get(['id', 'employee_code', 'first_name', 'last_name', 'khmer_name', 'job_title'])
             : collect();
 
-        $documents = HrDocument::where(function ($query) use ($q) {
+        $documentsQuery = HrDocument::where(function ($query) use ($q) {
             $query->where('title_en', 'like', "%{$q}%")
                 ->orWhere('title_km', 'like', "%{$q}%")
                 ->orWhere('category', 'like', "%{$q}%");
-        })->limit(5)->get(['id', 'title_en', 'title_km', 'category']);
+        });
+        if (! $user->hasPermission('employees.manage')) {
+            $documentsQuery->where(function ($query) use ($user) {
+                $query->where(function ($pub) {
+                    $pub->whereNull('employee_id')
+                        ->whereIn('access_level', ['public', 'all_employees', 'company']);
+                });
+                if ($user->employee) {
+                    $query->orWhere('employee_id', $user->employee->id);
+                }
+            });
+        }
+        $documents = $documentsQuery->limit(5)->get(['id', 'title_en', 'title_km', 'category']);
 
         $ticketsQuery = HelpdeskTicket::where(function ($query) use ($q) {
             $query->where('subject', 'like', "%{$q}%")

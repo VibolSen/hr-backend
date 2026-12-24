@@ -419,6 +419,15 @@ HTML;
             return response()->json(['message' => __('messages.crud.not_found')], 404);
         }
 
+        $csvSafe = static function (?string $val): string {
+            $str = (string) ($val ?? '');
+            if ($str !== '' && in_array($str[0], ['=', '+', '-', '@', "\t", "\r"], true)) {
+                $str = "'".$str;
+            }
+
+            return '"'.str_replace('"', '""', $str).'"';
+        };
+
         $payslips = $payrollRun->payslips()->with('employee.department')->get();
         $lines = [];
 
@@ -427,10 +436,10 @@ HTML;
             foreach ($payslips as $p) {
                 $e = $p->employee;
                 $lines[] = implode(',', [
-                    $e?->employee_code ?? '',
-                    '"'.str_replace('"', '""', $e?->full_name ?? '').'"',
-                    '"'.str_replace('"', '""', $e?->khmer_name ?? '').'"',
-                    $e?->national_id ?? '',
+                    $csvSafe($e?->employee_code),
+                    $csvSafe($e?->full_name),
+                    $csvSafe($e?->khmer_name),
+                    $csvSafe($e?->national_id),
                     $p->gross_pay,
                     $p->gross_pay,
                     $p->tax_amount,
@@ -442,9 +451,9 @@ HTML;
             foreach ($payslips as $p) {
                 $e = $p->employee;
                 $lines[] = implode(',', [
-                    $e?->employee_code ?? '',
-                    '"'.str_replace('"', '""', $e?->full_name ?? '').'"',
-                    '"'.str_replace('"', '""', $e?->khmer_name ?? '').'"',
+                    $csvSafe($e?->employee_code),
+                    $csvSafe($e?->full_name),
+                    $csvSafe($e?->khmer_name),
                     $p->gross_pay,
                     $p->statutory_nssf,
                     sprintf('%04d-%02d', $payrollRun->year, $payrollRun->month),
@@ -455,11 +464,11 @@ HTML;
             foreach ($payslips as $p) {
                 $e = $p->employee;
                 $lines[] = implode(',', [
-                    $e?->employee_code ?? '',
-                    '"'.str_replace('"', '""', $e?->full_name ?? '').'"',
-                    $p->currency ?? 'USD',
+                    $csvSafe($e?->employee_code),
+                    $csvSafe($e?->full_name),
+                    $csvSafe($p->currency ?? 'USD'),
                     $p->net_pay,
-                    $payrollRun->run_code,
+                    $csvSafe($payrollRun->run_code),
                     'ABA_ACLEDA_BATCH',
                 ]);
             }

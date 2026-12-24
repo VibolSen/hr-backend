@@ -9,6 +9,7 @@ use App\Models\SsoProvider;
 use App\Models\User;
 use App\Services\AuditLogService;
 use App\Services\TotpService;
+use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -167,7 +168,7 @@ class AuthController extends Controller
             return response()->json(['message' => __('messages.auth.reset_token_invalid')], 422);
         }
 
-        if ($record->created_at && now()->diffInMinutes($record->created_at) > 60) {
+        if ($record->created_at && Carbon::parse($record->created_at)->diffInMinutes(now()) > 60) {
             DB::table('password_reset_tokens')->where('email', $validated['email'])->delete();
 
             return response()->json(['message' => __('messages.auth.reset_token_invalid')], 422);

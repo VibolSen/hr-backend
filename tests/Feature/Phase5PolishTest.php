@@ -45,11 +45,13 @@ class Phase5PolishTest extends TestCase
 
         $res->assertStatus(201)
             ->assertJsonPath('data.stage', 'screening')
-            ->assertJsonPath('data.candidate.email', 'vanna@example.com');
+            ->assertJsonPath('data.candidate.email', 'vanna@example.com')
+            ->assertJsonPath('data.candidate.has_resume', true)
+            ->assertJsonMissingPath('data.candidate.resume_path');
 
-        $resumePath = $res->json('data.candidate.resume_path');
-        $this->assertNotNull($resumePath);
-        Storage::disk('minio')->assertExists($resumePath);
+        $candidate = \App\Models\Candidate::where('email', 'vanna@example.com')->firstOrFail();
+        $this->assertNotNull($candidate->resume_path);
+        Storage::disk('minio')->assertExists($candidate->resume_path);
     }
 
     public function test_forgot_and_reset_password_flow(): void
@@ -75,10 +77,25 @@ class Phase5PolishTest extends TestCase
             'password_confirmation' => 'NewSecret123!',
         ])->assertStatus(422);
 
-        // Valid token resets password
+        // Expired token (> 60 minutes) rejected (Carbon 3 regression test)
+        \Illuminate\Support\Facades\DB::table('password_reset_tokens')
+            ->where('email', 'recover@hrm.local')
+            ->update(['created_at' => now()->subMinutes(90)]);
+
         $this->postJson('/api/v1/auth/reset-password', [
             'email' => 'recover@hrm.local',
             'token' => $token,
+            'password' => 'NewSecret123!',
+            'password_confirmation' => 'NewSecret123!',
+        ])->assertStatus(422);
+
+        // Fresh token succeeds
+        $freshForgot = $this->postJson('/api/v1/auth/forgot-password', ['email' => 'recover@hrm.local'])->assertOk();
+        $freshToken = $freshForgot->json('reset_token');
+
+        $this->postJson('/api/v1/auth/reset-password', [
+            'email' => 'recover@hrm.local',
+            'token' => $freshToken,
             'password' => 'NewSecret123!',
             'password_confirmation' => 'NewSecret123!',
         ])->assertOk();

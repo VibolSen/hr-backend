@@ -14,6 +14,7 @@ use App\Services\AuditLogService;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 class AttendanceController extends Controller
 {
@@ -334,9 +335,18 @@ class AttendanceController extends Controller
 
     public function teamAttendance(Request $request): JsonResponse
     {
+        $user = $request->user();
         $date = $request->string('date')->toString() ?: today()->toDateString();
-        $employees = Employee::with('department:id,name')
-            ->where('employment_status', 'active')
+        $empQuery = Employee::with('department:id,name')->where('employment_status', 'active');
+
+        if (! $user->hasPermission('employees.manage') && $user->employee) {
+            $empQuery->where(function ($q) use ($user) {
+                $q->where('manager_id', $user->employee->id)
+                    ->orWhere('department_id', $user->employee->department_id);
+            });
+        }
+
+        $employees = $empQuery
             ->orderBy('employee_code')
             ->get(['id', 'employee_code', 'first_name', 'last_name', 'khmer_name', 'department_id', 'job_title']);
 
@@ -369,8 +379,8 @@ class AttendanceController extends Controller
             'employee_id' => ['required', 'integer', 'exists:employees,id'],
             'work_date' => ['required', 'date'],
             'status' => ['required', 'in:present,late,absent,on_leave,half_day'],
-            'clock_in_time' => ['nullable', 'string', 'max:10'],
-            'clock_out_time' => ['nullable', 'string', 'max:10'],
+            'clock_in_time' => ['nullable', 'date_format:H:i'],
+            'clock_out_time' => ['nullable', 'date_format:H:i'],
             'notes' => ['nullable', 'string', 'max:255'],
         ]);
 
@@ -404,12 +414,12 @@ class AttendanceController extends Controller
     public function bulkImport(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'rows' => ['required', 'array', 'min:1'],
+            'rows' => ['required', 'array', 'min:1', 'max:500'],
             'rows.*.employee_code' => ['required', 'string'],
             'rows.*.work_date' => ['required', 'date'],
             'rows.*.status' => ['nullable', 'in:present,late,absent,on_leave,half_day'],
-            'rows.*.clock_in_time' => ['nullable', 'string'],
-            'rows.*.clock_out_time' => ['nullable', 'string'],
+            'rows.*.clock_in_time' => ['nullable', 'date_format:H:i'],
+            'rows.*.clock_out_time' => ['nullable', 'date_format:H:i'],
         ]);
 
         $employees = Employee::whereIn('employee_code', collect($validated['rows'])->pluck('employee_code'))
@@ -419,28 +429,30 @@ class AttendanceController extends Controller
         $imported = 0;
         $skipped = [];
 
-        foreach ($validated['rows'] as $index => $row) {
-            $emp = $employees->get($row['employee_code']);
-            if (! $emp) {
-                $skipped[] = ['row' => $index + 1, 'employee_code' => $row['employee_code'], 'reason' => 'Employee not found'];
-                continue;
-            }
-            $clockIn = ! empty($row['clock_in_time']) ? Carbon::parse($row['work_date'].' '.$row['clock_in_time']) : null;
-            $clockOut = ! empty($row['clock_out_time']) ? Carbon::parse($row['work_date'].' '.$row['clock_out_time']) : null;
-            $worked = ($clockIn && $clockOut && $clockOut->gt($clockIn)) ? (int) $clockIn->diffInMinutes($clockOut) : 0;
+        DB::transaction(function () use ($validated, $employees, &$imported, &$skipped) {
+            foreach ($validated['rows'] as $index => $row) {
+                $emp = $employees->get($row['employee_code']);
+                if (! $emp) {
+                    $skipped[] = ['row' => $index + 1, 'employee_code' => $row['employee_code'], 'reason' => 'Employee not found'];
+                    continue;
+                }
+                $clockIn = ! empty($row['clock_in_time']) ? Carbon::parse($row['work_date'].' '.$row['clock_in_time']) : null;
+                $clockOut = ! empty($row['clock_out_time']) ? Carbon::parse($row['work_date'].' '.$row['clock_out_time']) : null;
+                $worked = ($clockIn && $clockOut && $clockOut->gt($clockIn)) ? (int) $clockIn->diffInMinutes($clockOut) : 0;
 
-            AttendanceLog::updateOrCreate(
-                ['employee_id' => $emp->id, 'work_date' => $row['work_date']],
-                [
-                    'clock_in_at' => $clockIn,
-                    'clock_out_at' => $clockOut,
-                    'worked_minutes' => $worked,
-                    'status' => $row['status'] ?? 'present',
-                    'source' => 'biometric',
-                ]
-            );
-            $imported++;
-        }
+                AttendanceLog::updateOrCreate(
+                    ['employee_id' => $emp->id, 'work_date' => $row['work_date']],
+                    [
+                        'clock_in_at' => $clockIn,
+                        'clock_out_at' => $clockOut,
+                        'worked_minutes' => $worked,
+                        'status' => $row['status'] ?? 'present',
+                        'source' => 'biometric',
+                    ]
+                );
+                $imported++;
+            }
+        });
 
         return response()->json([
             'message' => __('messages.import.completed'),
@@ -451,14 +463,22 @@ class AttendanceController extends Controller
 
     public function reports(Request $request): JsonResponse
     {
+        $user = $request->user();
         $month = $request->integer('month', (int) now()->format('m'));
         $year = $request->integer('year', (int) now()->format('Y'));
 
-        $logs = AttendanceLog::with('employee:id,employee_code,first_name,last_name,khmer_name')
+        $logsQuery = AttendanceLog::with('employee:id,employee_code,first_name,last_name,khmer_name,department_id,manager_id')
             ->whereYear('work_date', $year)
-            ->whereMonth('work_date', $month)
-            ->get()
-            ->groupBy('employee_id');
+            ->whereMonth('work_date', $month);
+
+        if (! $user->hasPermission('employees.manage') && $user->employee) {
+            $logsQuery->whereHas('employee', function ($q) use ($user) {
+                $q->where('manager_id', $user->employee->id)
+                    ->orWhere('department_id', $user->employee->department_id);
+            });
+        }
+
+        $logs = $logsQuery->get()->groupBy('employee_id');
 
         $summary = $logs->map(function ($group) {
             $emp = $group->first()->employee;

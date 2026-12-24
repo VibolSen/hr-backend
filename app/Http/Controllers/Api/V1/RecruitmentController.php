@@ -53,15 +53,18 @@ class RecruitmentController extends Controller
             $resumePath = "resumes/{$posting->id}/{$filename}";
         }
 
-        $candidate = Candidate::updateOrCreate(
-            ['email' => $validated['email']],
-            array_filter([
+        $candidate = Candidate::where('email', $validated['email'])->first();
+        if (! $candidate) {
+            $candidate = Candidate::create([
                 'full_name' => $validated['full_name'],
+                'email' => $validated['email'],
                 'phone' => $validated['phone'] ?? null,
                 'source' => 'career_page',
                 'resume_path' => $resumePath,
-            ], fn ($v) => $v !== null)
-        );
+            ]);
+        } elseif ($resumePath && ! $candidate->resume_path) {
+            $candidate->update(['resume_path' => $resumePath]);
+        }
 
         $application = Application::firstOrCreate(
             [
@@ -76,7 +79,16 @@ class RecruitmentController extends Controller
 
         return response()->json([
             'message' => __('messages.careers.applied'),
-            'data' => $application->load('candidate:id,full_name,email,resume_path'),
+            'data' => [
+                'id' => $application->id,
+                'stage' => $application->stage,
+                'candidate' => [
+                    'id' => $candidate->id,
+                    'full_name' => $candidate->full_name,
+                    'email' => $candidate->email,
+                    'has_resume' => (bool) $candidate->resume_path,
+                ],
+            ],
         ], 201);
     }
 
@@ -351,7 +363,10 @@ HTML;
             'referrer:id,employee_code,first_name,last_name',
         ]);
 
-        if (! $user->hasPermission('employees.manage') && $user->employee) {
+        if (! $user->hasPermission('employees.manage')) {
+            if (! $user->employee) {
+                return response()->json(['data' => []]);
+            }
             $query->where('referrer_employee_id', $user->employee->id);
         }
 
@@ -360,6 +375,7 @@ HTML;
 
     public function storeReferral(Request $request): JsonResponse
     {
+        $canManage = $request->user()->hasPermission('employees.manage');
         $validated = $request->validate([
             'job_posting_id' => ['nullable', 'integer', 'exists:job_postings,id'],
             'candidate_name' => ['required', 'string', 'max:150'],
@@ -369,11 +385,15 @@ HTML;
             'bonus_amount' => ['nullable', 'numeric', 'min:0'],
         ]);
 
+        $referralType = $canManage ? $validated['referral_type'] : 'employee';
+        $agencyName = ($canManage && $referralType === 'agency') ? ($validated['agency_name'] ?? null) : null;
+        $bonusAmount = $canManage ? ($validated['bonus_amount'] ?? 250) : 250;
+
         $candidate = Candidate::firstOrCreate(
             ['email' => $validated['candidate_email']],
             [
                 'full_name' => $validated['candidate_name'],
-                'source' => $validated['referral_type'] === 'agency' ? 'agency' : 'referral',
+                'source' => $referralType === 'agency' ? 'agency' : 'referral',
             ]
         );
 
@@ -381,9 +401,9 @@ HTML;
             'job_posting_id' => $validated['job_posting_id'] ?? null,
             'candidate_id' => $candidate->id,
             'referrer_employee_id' => $request->user()->employee?->id,
-            'agency_name' => $validated['agency_name'] ?? null,
-            'referral_type' => $validated['referral_type'],
-            'bonus_amount' => $validated['bonus_amount'] ?? 250,
+            'agency_name' => $agencyName,
+            'referral_type' => $referralType,
+            'bonus_amount' => $bonusAmount,
             'status' => 'submitted',
         ]);
 

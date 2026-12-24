@@ -51,6 +51,28 @@ class DashboardController extends Controller
 
         $activeView = in_array($requestedView, $allowedViews, true) ? $requestedView : $defaultRole;
 
+        if ($activeView === 'employee') {
+            return response()->json([
+                'active_view' => 'employee',
+                'allowed_views' => array_values(array_unique($allowedViews)),
+                'kpis' => [
+                    'active_employees' => 0,
+                    'departments' => 0,
+                    'pending_leaves' => 0,
+                    'open_tickets' => 0,
+                    'open_jobs' => 0,
+                    'active_candidates' => 0,
+                    'preboarding_count' => 0,
+                    'latest_payroll_net' => 0,
+                    'pending_expenses' => 0,
+                    'today_present' => 0,
+                ],
+                'headcount_trend' => [],
+                'attendance_leave_trends' => [],
+                'leave_usage_breakdown' => [],
+            ]);
+        }
+
         $activeEmployees = Employee::where('employment_status', 'active')->count();
         $totalDepartments = Department::count();
         $pendingLeaves = LeaveRequest::where('status', 'pending')->count();

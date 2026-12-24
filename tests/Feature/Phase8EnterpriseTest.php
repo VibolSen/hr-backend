@@ -41,6 +41,11 @@ class Phase8EnterpriseTest extends TestCase
             ->assertJsonPath('data.name_en', 'Angkor Tech Co., Ltd')
             ->assertJsonPath('data.tax_id', 'K001-902100123');
 
+        // SVG upload rejected (XSS prevention)
+        $svg = UploadedFile::fake()->createWithContent('evil.svg', '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>');
+        $this->post('/api/v1/settings/company/logo', ['logo' => $svg], ['Accept' => 'application/json'])
+            ->assertStatus(422);
+
         $pngBytes = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==');
         $logo = UploadedFile::fake()->createWithContent('logo.png', $pngBytes);
 
