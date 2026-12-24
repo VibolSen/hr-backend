@@ -9,9 +9,12 @@ use App\Models\Interview;
 use App\Models\JobPosting;
 use App\Models\JobRequisition;
 use App\Models\OfferLetter;
+use App\Models\RecruitmentReferral;
+use App\Models\TalentPoolEntry;
 use App\Services\AuditLogService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 
@@ -267,5 +270,138 @@ class RecruitmentController extends Controller
         $application->update(['stage' => 'offer']);
 
         return response()->json(['message' => __('messages.crud.created'), 'data' => $offer], 201);
+    }
+
+    public function printOffer(OfferLetter $offerLetter): Response
+    {
+        $offerLetter->load('application.candidate', 'application.jobPosting');
+        $cand = e($offerLetter->application?->candidate?->full_name ?? 'Candidate');
+        $role = e($offerLetter->application?->jobPosting?->title_en ?? 'Role');
+        $salary = e((string) $offerLetter->offered_salary);
+        $cur = e($offerLetter->currency ?? 'USD');
+        $start = e($offerLetter->start_date?->format('Y-m-d') ?? '-');
+
+        $html = <<<HTML
+<!doctype html>
+<html>
+<head><meta charset="utf-8" /><title>Offer Letter - {$cand}</title>
+<style>body{font-family:system-ui,sans-serif;margin:40px;color:#0f172a}.card{max-width:720px;margin:0 auto;border:1px solid #cbd5e1;border-radius:16px;padding:32px}@media print{.no-print{display:none}}</style>
+</head>
+<body>
+<div class="card">
+  <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #2563eb;padding-bottom:14px;margin-bottom:20px;">
+    <h1 style="margin:0;font-size:20px;color:#1e3a8a;">HRM System — Official Offer Letter</h1>
+    <button class="no-print" onclick="window.print()" style="padding:8px 14px;background:#2563eb;color:#fff;border:none;border-radius:8px;cursor:pointer;">Print / Save PDF</button>
+  </div>
+  <p>Dear <strong>{$cand}</strong>,</p>
+  <p>We are pleased to offer you the position of <strong>{$role}</strong> starting on <strong>{$start}</strong>.</p>
+  <p><strong>Compensation:</strong> {$salary} {$cur} per month.</p>
+  <p style="margin-top:32px;">Sincerely,<br/><strong>Human Resources Department</strong></p>
+</div>
+</body>
+</html>
+HTML;
+
+        return response($html, 200, ['Content-Type' => 'text/html; charset=UTF-8']);
+    }
+
+    // Task 47: Talent Pool & Agency / Employee Referrals
+    public function talentPool(): JsonResponse
+    {
+        return response()->json([
+            'data' => TalentPoolEntry::with('candidate:id,full_name,email,phone,source')->orderByDesc('created_at')->get(),
+        ]);
+    }
+
+    public function storeTalentPool(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'candidate_id' => ['required', 'integer', 'exists:candidates,id'],
+            'skills_tags' => ['nullable', 'array'],
+            'availability_status' => ['nullable', 'in:available,passive,contacted,hired'],
+            'notes' => ['nullable', 'string'],
+        ]);
+
+        $entry = TalentPoolEntry::updateOrCreate(
+            ['candidate_id' => $validated['candidate_id']],
+            [
+                'skills_tags' => $validated['skills_tags'] ?? [],
+                'availability_status' => $validated['availability_status'] ?? 'available',
+                'notes' => $validated['notes'] ?? null,
+                'added_by' => $request->user()->id,
+            ]
+        );
+
+        return response()->json(['message' => __('messages.crud.created'), 'data' => $entry->load('candidate')], 201);
+    }
+
+    public function destroyTalentPool(TalentPoolEntry $talentPoolEntry): JsonResponse
+    {
+        $talentPoolEntry->delete();
+
+        return response()->json(['message' => __('messages.crud.deleted')]);
+    }
+
+    public function referrals(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        $query = RecruitmentReferral::with([
+            'candidate:id,full_name,email',
+            'jobPosting:id,title_en,title_km',
+            'referrer:id,employee_code,first_name,last_name',
+        ]);
+
+        if (! $user->hasPermission('employees.manage') && $user->employee) {
+            $query->where('referrer_employee_id', $user->employee->id);
+        }
+
+        return response()->json(['data' => $query->orderByDesc('created_at')->get()]);
+    }
+
+    public function storeReferral(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'job_posting_id' => ['nullable', 'integer', 'exists:job_postings,id'],
+            'candidate_name' => ['required', 'string', 'max:150'],
+            'candidate_email' => ['required', 'email', 'max:191'],
+            'referral_type' => ['required', 'in:employee,agency'],
+            'agency_name' => ['nullable', 'string', 'max:150'],
+            'bonus_amount' => ['nullable', 'numeric', 'min:0'],
+        ]);
+
+        $candidate = Candidate::firstOrCreate(
+            ['email' => $validated['candidate_email']],
+            [
+                'full_name' => $validated['candidate_name'],
+                'source' => $validated['referral_type'] === 'agency' ? 'agency' : 'referral',
+            ]
+        );
+
+        $referral = RecruitmentReferral::create([
+            'job_posting_id' => $validated['job_posting_id'] ?? null,
+            'candidate_id' => $candidate->id,
+            'referrer_employee_id' => $request->user()->employee?->id,
+            'agency_name' => $validated['agency_name'] ?? null,
+            'referral_type' => $validated['referral_type'],
+            'bonus_amount' => $validated['bonus_amount'] ?? 250,
+            'status' => 'submitted',
+        ]);
+
+        return response()->json(['message' => __('messages.crud.created'), 'data' => $referral->load(['candidate', 'jobPosting'])], 201);
+    }
+
+    public function updateReferral(Request $request, RecruitmentReferral $recruitmentReferral): JsonResponse
+    {
+        $validated = $request->validate([
+            'status' => ['required', 'in:submitted,interviewing,hired,bonus_paid,rejected'],
+            'bonus_amount' => ['sometimes', 'numeric', 'min:0'],
+        ]);
+
+        $recruitmentReferral->update([
+            ...$validated,
+            'bonus_paid_at' => $validated['status'] === 'bonus_paid' ? now() : $recruitmentReferral->bonus_paid_at,
+        ]);
+
+        return response()->json(['message' => __('messages.crud.updated'), 'data' => $recruitmentReferral->fresh()]);
     }
 }

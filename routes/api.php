@@ -264,7 +264,13 @@ Route::prefix('v1')->group(function () {
             Route::post('/structures', [PayrollController::class, 'storeStructure'])->middleware('permission:payroll.manage');
             Route::get('/runs', [PayrollController::class, 'runs'])->middleware('permission:payroll.manage');
             Route::post('/runs/process', [PayrollController::class, 'processRun'])->middleware('permission:payroll.manage');
+            Route::get('/runs/{payrollRun}/export/{type}', [PayrollController::class, 'exportStatutory'])->middleware('permission:payroll.manage');
             Route::get('/payslips', [PayrollController::class, 'payslips']);
+            Route::get('/payslips/{payslip}/print', [PayrollController::class, 'printPayslip']);
+            Route::get('/ytd-certificate', [PayrollController::class, 'ytdCertificate']);
+            Route::get('/config/countries', [PayrollController::class, 'countryProfiles'])->middleware('permission:payroll.manage');
+            Route::post('/config/countries', [PayrollController::class, 'storeCountryProfile'])->middleware('permission:payroll.manage');
+            Route::post('/config/groups', [PayrollController::class, 'storePayrollGroup'])->middleware('permission:payroll.manage');
 
             Route::get('/review-cycles', [PayrollController::class, 'reviewCycles'])->middleware('permission:payroll.manage');
             Route::post('/merit-proposals', [PayrollController::class, 'storeProposal'])->middleware('permission:leave.approve');
@@ -289,6 +295,13 @@ Route::prefix('v1')->group(function () {
             Route::post('/applications/{application}/stage', [RecruitmentController::class, 'moveStage'])->middleware('permission:employees.manage');
             Route::post('/applications/{application}/interviews', [RecruitmentController::class, 'scheduleInterview'])->middleware('permission:employees.manage');
             Route::post('/applications/{application}/offers', [RecruitmentController::class, 'createOffer'])->middleware('permission:employees.manage');
+            Route::get('/offers/{offerLetter}/print', [RecruitmentController::class, 'printOffer'])->middleware('permission:employees.manage');
+            Route::get('/talent-pool', [RecruitmentController::class, 'talentPool'])->middleware('permission:employees.manage');
+            Route::post('/talent-pool', [RecruitmentController::class, 'storeTalentPool'])->middleware('permission:employees.manage');
+            Route::delete('/talent-pool/{talentPoolEntry}', [RecruitmentController::class, 'destroyTalentPool'])->middleware('permission:employees.manage');
+            Route::get('/referrals', [RecruitmentController::class, 'referrals']);
+            Route::post('/referrals', [RecruitmentController::class, 'storeReferral']);
+            Route::patch('/referrals/{recruitmentReferral}', [RecruitmentController::class, 'updateReferral'])->middleware('permission:employees.manage');
         });
 
         // Phase 3: Performance Management (Tasks 20-21)

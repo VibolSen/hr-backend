@@ -10,6 +10,8 @@ use App\Models\EmployeeSalary;
 use App\Models\ExpenseClaim;
 use App\Models\MeritProposal;
 use App\Models\OvertimeRequest;
+use App\Models\PayrollCountryProfile;
+use App\Models\PayrollGroup;
 use App\Models\PayrollRun;
 use App\Models\Payslip;
 use App\Models\SalaryReviewCycle;
@@ -17,6 +19,7 @@ use App\Models\SalaryStructure;
 use App\Services\AuditLogService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -331,5 +334,255 @@ class PayrollController extends Controller
         AuditLogService::record($validated['status'], $expenseClaim, null, $expenseClaim->toArray());
 
         return response()->json(['message' => __('messages.crud.updated'), 'data' => $expenseClaim->fresh()]);
+    }
+
+    // Task 32: Printable / PDF-ready Bilingual Payslip
+    public function printPayslip(Request $request, Payslip $payslip): Response|JsonResponse
+    {
+        $user = $request->user();
+        $isOwner = $user->employee && $payslip->employee_id === $user->employee->id;
+        if (! $isOwner && ! $user->hasPermission('payroll.manage')) {
+            return response()->json(['message' => __('messages.auth.unauthorized')], 403);
+        }
+
+        $payslip->load(['employee.department', 'payrollRun']);
+        $emp = $payslip->employee;
+        $run = $payslip->payrollRun;
+        $isKm = app()->getLocale() === 'km';
+        $title = $isKm ? 'បង្កាន់ដៃប្រាក់បៀវត្ស (Payslip)' : 'Employee Payslip';
+        $period = $run ? sprintf('%04d-%02d (%s)', $run->year, $run->month, $run->run_code) : '-';
+        $empName = e($emp?->full_name ?? 'Employee');
+        $empKhmer = e($emp?->khmer_name ?? '');
+        $empCode = e($emp?->employee_code ?? '-');
+        $dept = e($emp?->department?->name ?? '-');
+        $job = e($emp?->job_title ?? '-');
+        $cur = e($payslip->currency ?? 'USD');
+
+        $html = <<<HTML
+<!doctype html>
+<html lang="{$request->getLocale()}">
+<head>
+<meta charset="utf-8" />
+<title>{$title} - {$empCode}</title>
+<style>
+  body { font-family: system-ui, -apple-system, 'Noto Sans Khmer', sans-serif; color: #0f172a; margin: 32px; }
+  .card { max-width: 720px; margin: 0 auto; border: 1px solid #cbd5e1; border-radius: 16px; padding: 28px; }
+  .header { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #2563eb; padding-bottom: 16px; margin-bottom: 20px; }
+  h1 { margin: 0; font-size: 20px; color: #1e3a8a; }
+  .meta { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; font-size: 13px; margin-bottom: 20px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { padding: 10px 12px; border-bottom: 1px solid #e2e8f0; text-align: left; }
+  th:last-child, td:last-child { text-align: right; font-family: monospace; }
+  .net { background: #eff6ff; font-weight: 700; font-size: 15px; color: #1d4ed8; }
+  @media print { .no-print { display: none; } body { margin: 0; } .card { border: none; } }
+</style>
+</head>
+<body>
+<div class="card">
+  <div class="header">
+    <div>
+      <h1>HRM System — {$title}</h1>
+      <div style="font-size:12px;color:#64748b;">Period: {$period}</div>
+    </div>
+    <button class="no-print" onclick="window.print()" style="padding:8px 14px;background:#2563eb;color:#fff;border:none;border-radius:8px;cursor:pointer;font-weight:600;">Print / Save PDF</button>
+  </div>
+  <div class="meta">
+    <div><strong>Employee:</strong> {$empName} {$empKhmer}</div>
+    <div><strong>Code:</strong> {$empCode}</div>
+    <div><strong>Department:</strong> {$dept}</div>
+    <div><strong>Job Title:</strong> {$job}</div>
+  </div>
+  <table>
+    <thead><tr><th>Earnings & Deductions</th><th>Amount ({$cur})</th></tr></thead>
+    <tbody>
+      <tr><td>Base Salary</td><td>{$payslip->base_salary}</td></tr>
+      <tr><td>Allowances</td><td>{$payslip->allowances}</td></tr>
+      <tr><td>Overtime Pay</td><td>{$payslip->overtime_pay}</td></tr>
+      <tr><td><strong>Gross Pay</strong></td><td><strong>{$payslip->gross_pay}</strong></td></tr>
+      <tr><td>Tax on Salary (GDT)</td><td>-{$payslip->tax_amount}</td></tr>
+      <tr><td>Statutory NSSF</td><td>-{$payslip->statutory_nssf}</td></tr>
+      <tr class="net"><td>Net Pay</td><td>{$payslip->net_pay} {$cur}</td></tr>
+    </tbody>
+  </table>
+</div>
+</body>
+</html>
+HTML;
+
+        return response($html, 200, ['Content-Type' => 'text/html; charset=UTF-8']);
+    }
+
+    // Task 39: Cambodia Statutory (GDT Tax on Salary, NSSF) & Bank Transfer CSV Exports
+    public function exportStatutory(PayrollRun $payrollRun, string $type): Response|JsonResponse
+    {
+        if (! in_array($type, ['gdt', 'nssf', 'bank-transfer'], true)) {
+            return response()->json(['message' => __('messages.crud.not_found')], 404);
+        }
+
+        $payslips = $payrollRun->payslips()->with('employee.department')->get();
+        $lines = [];
+
+        if ($type === 'gdt') {
+            $lines[] = 'employee_code,full_name,khmer_name,national_id,gross_salary_usd,taxable_salary_usd,tax_on_salary_usd,period';
+            foreach ($payslips as $p) {
+                $e = $p->employee;
+                $lines[] = implode(',', [
+                    $e?->employee_code ?? '',
+                    '"'.str_replace('"', '""', $e?->full_name ?? '').'"',
+                    '"'.str_replace('"', '""', $e?->khmer_name ?? '').'"',
+                    $e?->national_id ?? '',
+                    $p->gross_pay,
+                    $p->gross_pay,
+                    $p->tax_amount,
+                    sprintf('%04d-%02d', $payrollRun->year, $payrollRun->month),
+                ]);
+            }
+        } elseif ($type === 'nssf') {
+            $lines[] = 'employee_code,full_name,khmer_name,gross_pay_usd,nssf_contribution_usd,period';
+            foreach ($payslips as $p) {
+                $e = $p->employee;
+                $lines[] = implode(',', [
+                    $e?->employee_code ?? '',
+                    '"'.str_replace('"', '""', $e?->full_name ?? '').'"',
+                    '"'.str_replace('"', '""', $e?->khmer_name ?? '').'"',
+                    $p->gross_pay,
+                    $p->statutory_nssf,
+                    sprintf('%04d-%02d', $payrollRun->year, $payrollRun->month),
+                ]);
+            }
+        } else {
+            $lines[] = 'beneficiary_code,beneficiary_name,currency,net_amount,reference,bank_format';
+            foreach ($payslips as $p) {
+                $e = $p->employee;
+                $lines[] = implode(',', [
+                    $e?->employee_code ?? '',
+                    '"'.str_replace('"', '""', $e?->full_name ?? '').'"',
+                    $p->currency ?? 'USD',
+                    $p->net_pay,
+                    $payrollRun->run_code,
+                    'ABA_ACLEDA_BATCH',
+                ]);
+            }
+        }
+
+        $filename = "{$payrollRun->run_code}_{$type}.csv";
+
+        return response(implode("\n", $lines)."\n", 200, [
+            'Content-Type' => 'text/csv; charset=UTF-8',
+            'Content-Disposition' => "attachment; filename=\"{$filename}\"",
+        ]);
+    }
+
+    // Task 46: Global Payroll Country Profiles, Payroll Groups & Annual YTD Tax Certificate
+    public function countryProfiles(): JsonResponse
+    {
+        if (PayrollCountryProfile::count() === 0) {
+            PayrollCountryProfile::insert([
+                [
+                    'code' => 'KH',
+                    'name_en' => 'Cambodia (GDT / NSSF)',
+                    'name_km' => 'កម្ពុជា (ពន្ធដារ / ប.ស.ស)',
+                    'currency' => 'USD',
+                    'tax_slabs_json' => json_encode([['up_to' => 375, 'rate' => 0], ['up_to' => 500, 'rate' => 5], ['up_to' => 2125, 'rate' => 10], ['up_to' => 3125, 'rate' => 15], ['above' => 3125, 'rate' => 20]]),
+                    'statutory_rules_json' => json_encode(['nssf_pension_employee_pct' => 2.0, 'nssf_pension_employer_pct' => 2.0, 'nssf_health_employer_pct' => 2.6]),
+                    'is_default' => true,
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ],
+                [
+                    'code' => 'SG',
+                    'name_en' => 'Singapore (IRAS / CPF)',
+                    'name_km' => 'សិង្ហបុរី (IRAS / CPF)',
+                    'currency' => 'SGD',
+                    'tax_slabs_json' => json_encode([['up_to' => 20000, 'rate' => 0], ['up_to' => 30000, 'rate' => 2], ['up_to' => 40000, 'rate' => 3.5]]),
+                    'statutory_rules_json' => json_encode(['cpf_employee_pct' => 20.0, 'cpf_employer_pct' => 17.0]),
+                    'is_default' => false,
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ],
+                [
+                    'code' => 'AE',
+                    'name_en' => 'UAE (WPS / GOSI)',
+                    'name_km' => 'អេមីរ៉ាតអារ៉ាប់រួម (WPS)',
+                    'currency' => 'AED',
+                    'tax_slabs_json' => json_encode([['above' => 0, 'rate' => 0]]),
+                    'statutory_rules_json' => json_encode(['wps_enabled' => true, 'gratuity_days_per_year' => 21]),
+                    'is_default' => false,
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ],
+            ]);
+        }
+
+        return response()->json([
+            'countries' => PayrollCountryProfile::orderByDesc('is_default')->orderBy('code')->get(),
+            'groups' => PayrollGroup::with('countryProfile:id,code,name_en,name_km,currency')->orderBy('code')->get(),
+        ]);
+    }
+
+    public function storeCountryProfile(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'code' => ['required', 'string', 'max:10', 'unique:payroll_country_profiles,code'],
+            'name_en' => ['required', 'string', 'max:120'],
+            'name_km' => ['nullable', 'string', 'max:120'],
+            'currency' => ['required', 'string', 'max:10'],
+            'tax_slabs_json' => ['nullable', 'array'],
+            'statutory_rules_json' => ['nullable', 'array'],
+        ]);
+
+        $profile = PayrollCountryProfile::create($validated);
+
+        return response()->json(['message' => __('messages.crud.created'), 'data' => $profile], 201);
+    }
+
+    public function storePayrollGroup(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'code' => ['required', 'string', 'max:30', 'unique:payroll_groups,code'],
+            'name' => ['required', 'string', 'max:120'],
+            'country_profile_id' => ['nullable', 'integer', 'exists:payroll_country_profiles,id'],
+            'pay_frequency' => ['required', 'in:monthly,biweekly,weekly'],
+            'pay_day' => ['required', 'integer', 'min:1', 'max:31'],
+        ]);
+
+        $group = PayrollGroup::create($validated);
+
+        return response()->json(['message' => __('messages.crud.created'), 'data' => $group->load('countryProfile')], 201);
+    }
+
+    public function ytdCertificate(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        $year = $request->integer('year', (int) now()->format('Y'));
+        $empId = ($user->hasPermission('payroll.manage') && $request->integer('employee_id'))
+            ? $request->integer('employee_id')
+            : $user->employee?->id;
+
+        if (! $empId) {
+            return response()->json(['message' => __('messages.employee.not_linked')], 422);
+        }
+
+        $employee = Employee::with('department:id,name')->findOrFail($empId);
+        $payslips = Payslip::where('employee_id', $empId)
+            ->whereHas('payrollRun', fn ($q) => $q->where('year', $year))
+            ->get();
+
+        return response()->json([
+            'year' => $year,
+            'employee' => [
+                'id' => $employee->id,
+                'employee_code' => $employee->employee_code,
+                'full_name' => $employee->full_name,
+                'khmer_name' => $employee->khmer_name,
+                'department' => $employee->department?->name,
+            ],
+            'payslip_count' => $payslips->count(),
+            'ytd_gross' => round((float) $payslips->sum('gross_pay'), 2),
+            'ytd_tax' => round((float) $payslips->sum('tax_amount'), 2),
+            'ytd_nssf' => round((float) $payslips->sum('statutory_nssf'), 2),
+            'ytd_net' => round((float) $payslips->sum('net_pay'), 2),
+            'currency' => $payslips->first()?->currency ?? 'USD',
+        ]);
     }
 }
