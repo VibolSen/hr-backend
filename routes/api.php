@@ -5,6 +5,7 @@ use App\Http\Controllers\Api\V1\AttendanceController;
 use App\Http\Controllers\Api\V1\AuditLogController;
 use App\Http\Controllers\Api\V1\AuthController;
 use App\Http\Controllers\Api\V1\ComplianceWorkflowController;
+use App\Http\Controllers\Api\V1\DashboardController;
 use App\Http\Controllers\Api\V1\DocumentController;
 use App\Http\Controllers\Api\V1\EmployeeController;
 use App\Http\Controllers\Api\V1\EngagementController;
@@ -121,6 +122,9 @@ Route::prefix('v1')->group(function () {
             Route::delete('/teams/{team}', [OrganizationController::class, 'destroyTeam'])->middleware('permission:organization.manage');
         });
 
+        // Role-Based Executive Dashboards (Task 43)
+        Route::get('/dashboard/summary', [DashboardController::class, 'summary']);
+
         // Core HR Employees, Custom Fields, Bulk Import/Export
         Route::get('/employees/export', [EmployeeController::class, 'exportCsv'])->middleware('permission:employees.view');
         Route::post('/employees/import', [EmployeeController::class, 'bulkImport'])->middleware('permission:employees.manage');
@@ -135,6 +139,9 @@ Route::prefix('v1')->group(function () {
         Route::delete('/employees/{employee}', [EmployeeController::class, 'destroy'])->middleware('permission:employees.manage');
         Route::post('/employees/{employee}/contacts', [EmployeeController::class, 'addContact'])->middleware('permission:employees.manage');
         Route::delete('/employees/{employee}/contacts/{contact}', [EmployeeController::class, 'deleteContact'])->middleware('permission:employees.manage');
+        Route::get('/employees/{employee}/dependents', [EmployeeController::class, 'dependents']);
+        Route::post('/employees/{employee}/dependents', [EmployeeController::class, 'storeDependent']);
+        Route::delete('/employees/{employee}/dependents/{dependent}', [EmployeeController::class, 'destroyDependent']);
         Route::post('/employees/{employee}/histories', [EmployeeController::class, 'addHistory'])->middleware('permission:employees.manage');
         Route::post('/employees/{employee}/documents', [EmployeeController::class, 'uploadDocument'])->middleware('permission:employees.manage');
 
@@ -192,6 +199,10 @@ Route::prefix('v1')->group(function () {
             Route::get('/geo-fences', [AttendanceController::class, 'geoFences']);
             Route::post('/geo-fences', [AttendanceController::class, 'storeGeoFence'])->middleware('permission:organization.manage');
             Route::get('/logs', [AttendanceController::class, 'logs']);
+            Route::get('/team', [AttendanceController::class, 'teamAttendance'])->middleware('permission:leave.approve');
+            Route::post('/mark', [AttendanceController::class, 'markAttendance'])->middleware('permission:leave.approve');
+            Route::post('/import', [AttendanceController::class, 'bulkImport'])->middleware('permission:organization.manage');
+            Route::get('/reports', [AttendanceController::class, 'reports'])->middleware('permission:leave.approve');
             Route::post('/clock-in', [AttendanceController::class, 'clockIn']);
             Route::post('/clock-out', [AttendanceController::class, 'clockOut']);
             Route::get('/exceptions', [AttendanceController::class, 'exceptions']);
@@ -222,6 +233,11 @@ Route::prefix('v1')->group(function () {
             Route::patch('/offboarding/cases/{offboardingCase}', [OnboardingController::class, 'updateOffboarding'])->middleware('permission:employees.manage');
             Route::post('/offboarding/assets/{assetReturn}/return', [OnboardingController::class, 'markAssetReturned'])->middleware('permission:employees.manage');
             Route::post('/offboarding/auto-deactivate', [OnboardingController::class, 'runAutoDeactivation'])->middleware('permission:employees.manage');
+
+            Route::get('/preboarding/cases', [OnboardingController::class, 'preboardingCases'])->middleware('permission:employees.manage');
+            Route::post('/preboarding/cases', [OnboardingController::class, 'storePreboarding'])->middleware('permission:employees.manage');
+            Route::patch('/preboarding/cases/{preboardingCase}', [OnboardingController::class, 'updatePreboarding'])->middleware('permission:employees.manage');
+            Route::post('/preboarding/milestones/{preboardingMilestone}/toggle', [OnboardingController::class, 'togglePreboardingMilestone'])->middleware('permission:employees.manage');
         });
 
         // Phase 2: Document & Policy Management + E-Signature (Task 13)

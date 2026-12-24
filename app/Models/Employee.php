@@ -97,6 +97,11 @@ class Employee extends Model
         return $this->hasMany(EmployeeContact::class);
     }
 
+    public function dependents(): HasMany
+    {
+        return $this->hasMany(EmployeeDependent::class);
+    }
+
     public function documents(): HasMany
     {
         return $this->hasMany(EmployeeDocument::class);

@@ -8,6 +8,7 @@ use App\Models\CustomFieldValue;
 use App\Models\Department;
 use App\Models\Employee;
 use App\Models\EmployeeContact;
+use App\Models\EmployeeDependent;
 use App\Models\EmployeeDocument;
 use App\Models\EmploymentHistory;
 use App\Models\Location;
@@ -424,6 +425,55 @@ class EmployeeController extends Controller
             'Content-Type' => 'text/csv; charset=UTF-8',
             'Content-Disposition' => 'attachment; filename="employees_export.csv"',
         ]);
+    }
+
+    public function dependents(Request $request, Employee $employee): JsonResponse
+    {
+        $user = $request->user();
+        $isOwner = $user->employee && $user->employee->id === $employee->id;
+        if (! $isOwner && ! $user->hasPermission('employees.view')) {
+            return response()->json(['message' => __('messages.auth.unauthorized')], 403);
+        }
+
+        return response()->json(['data' => $employee->dependents()->orderBy('id')->get()]);
+    }
+
+    public function storeDependent(Request $request, Employee $employee): JsonResponse
+    {
+        $user = $request->user();
+        $isOwner = $user->employee && $user->employee->id === $employee->id;
+        if (! $isOwner && ! $user->hasPermission('employees.manage')) {
+            return response()->json(['message' => __('messages.auth.unauthorized')], 403);
+        }
+
+        $validated = $request->validate([
+            'full_name' => ['required', 'string', 'max:150'],
+            'relationship' => ['required', 'in:spouse,child,parent,other'],
+            'date_of_birth' => ['nullable', 'date'],
+            'national_id' => ['nullable', 'string', 'max:80'],
+            'phone' => ['nullable', 'string', 'max:40'],
+            'is_tax_dependent' => ['sometimes', 'boolean'],
+            'is_insurance_beneficiary' => ['sometimes', 'boolean'],
+        ]);
+
+        $dep = $employee->dependents()->create($validated);
+        AuditLogService::record('created', $dep, null, $dep->toArray());
+
+        return response()->json(['message' => __('messages.crud.created'), 'data' => $dep], 201);
+    }
+
+    public function destroyDependent(Request $request, Employee $employee, EmployeeDependent $dependent): JsonResponse
+    {
+        $user = $request->user();
+        $isOwner = $user->employee && $user->employee->id === $employee->id;
+        if ((! $isOwner && ! $user->hasPermission('employees.manage')) || $dependent->employee_id !== $employee->id) {
+            return response()->json(['message' => __('messages.auth.unauthorized')], 403);
+        }
+
+        $dependent->delete();
+        AuditLogService::record('deleted', $dependent, $dependent->toArray(), null);
+
+        return response()->json(['message' => __('messages.crud.deleted')]);
     }
 
     private function syncCustomFields(Employee $employee, array $customFields): void

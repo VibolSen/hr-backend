@@ -9,6 +9,8 @@ use App\Models\OffboardingCase;
 use App\Models\OnboardingCase;
 use App\Models\OnboardingTask;
 use App\Models\OnboardingTemplate;
+use App\Models\PreboardingCase;
+use App\Models\PreboardingMilestone;
 use App\Models\ProvisioningRequest;
 use App\Services\AuditLogService;
 use Illuminate\Http\JsonResponse;
@@ -235,5 +237,78 @@ class OnboardingController extends Controller
             'message' => __('messages.crud.updated'),
             'deactivated_count' => $deactivated,
         ]);
+    }
+
+    public function preboardingCases(): JsonResponse
+    {
+        $cases = PreboardingCase::with([
+            'candidate:id,full_name,email,phone',
+            'milestones',
+        ])->orderBy('expected_start_date')->get();
+
+        return response()->json(['data' => $cases]);
+    }
+
+    public function storePreboarding(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'candidate_id' => ['required', 'integer', 'exists:candidates,id'],
+            'application_id' => ['nullable', 'integer', 'exists:applications,id'],
+            'expected_start_date' => ['required', 'date'],
+            'notes' => ['nullable', 'string'],
+        ]);
+
+        $case = PreboardingCase::create([
+            ...$validated,
+            'background_check_status' => 'pending',
+            'welcome_kit_status' => 'pending',
+            'status' => 'active',
+        ]);
+
+        $defaults = [
+            ['title_en' => 'Collect signed offer & ID documents', 'title_km' => 'ប្រមូលលិខិតផ្តល់ការងារ និងអត្តសញ្ញាណប័ណ្ណ', 'due_days_before_start' => 14],
+            ['title_en' => 'Complete background verification', 'title_km' => 'បញ្ចប់ការផ្ទៀងផ្ទាត់ប្រវត្តិ', 'due_days_before_start' => 7],
+            ['title_en' => 'Prepare laptop & welcome kit', 'title_km' => 'រៀបចំកុំព្យូទ័រ និងកញ្ចប់ស្វាគមន៍', 'due_days_before_start' => 3],
+        ];
+        foreach ($defaults as $m) {
+            $case->milestones()->create($m);
+        }
+
+        AuditLogService::record('created', $case, null, $case->toArray());
+
+        return response()->json([
+            'message' => __('messages.crud.created'),
+            'data' => $case->load(['candidate', 'milestones']),
+        ], 201);
+    }
+
+    public function updatePreboarding(Request $request, PreboardingCase $preboardingCase): JsonResponse
+    {
+        $validated = $request->validate([
+            'expected_start_date' => ['sometimes', 'date'],
+            'background_check_status' => ['sometimes', 'in:pending,in_progress,cleared,flagged'],
+            'welcome_kit_status' => ['sometimes', 'in:pending,ordered,shipped,delivered'],
+            'documents_completed' => ['sometimes', 'boolean'],
+            'status' => ['sometimes', 'in:active,ready_for_day1,converted,withdrawn'],
+            'notes' => ['sometimes', 'nullable', 'string'],
+        ]);
+
+        $preboardingCase->update($validated);
+
+        return response()->json([
+            'message' => __('messages.crud.updated'),
+            'data' => $preboardingCase->fresh(['candidate', 'milestones']),
+        ]);
+    }
+
+    public function togglePreboardingMilestone(PreboardingMilestone $preboardingMilestone): JsonResponse
+    {
+        $next = ! $preboardingMilestone->is_completed;
+        $preboardingMilestone->update([
+            'is_completed' => $next,
+            'completed_at' => $next ? now() : null,
+        ]);
+
+        return response()->json(['message' => __('messages.crud.updated'), 'data' => $preboardingMilestone->fresh()]);
     }
 }

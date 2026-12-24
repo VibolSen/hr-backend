@@ -332,6 +332,155 @@ class AttendanceController extends Controller
         return response()->json(['message' => __('messages.crud.updated'), 'data' => $timesheet]);
     }
 
+    public function teamAttendance(Request $request): JsonResponse
+    {
+        $date = $request->string('date')->toString() ?: today()->toDateString();
+        $employees = Employee::with('department:id,name')
+            ->where('employment_status', 'active')
+            ->orderBy('employee_code')
+            ->get(['id', 'employee_code', 'first_name', 'last_name', 'khmer_name', 'department_id', 'job_title']);
+
+        $logsByEmp = AttendanceLog::whereDate('work_date', $date)->get()->keyBy('employee_id');
+
+        $rows = $employees->map(function ($emp) use ($logsByEmp, $date) {
+            $log = $logsByEmp->get($emp->id);
+
+            return [
+                'employee_id' => $emp->id,
+                'employee_code' => $emp->employee_code,
+                'full_name' => $emp->full_name,
+                'khmer_name' => $emp->khmer_name,
+                'department' => $emp->department?->name,
+                'work_date' => $date,
+                'clock_in_at' => $log?->clock_in_at?->toIso8601String(),
+                'clock_out_at' => $log?->clock_out_at?->toIso8601String(),
+                'worked_minutes' => $log?->worked_minutes ?? 0,
+                'late_minutes' => $log?->late_minutes ?? 0,
+                'status' => $log?->status ?? 'absent',
+            ];
+        });
+
+        return response()->json(['date' => $date, 'data' => $rows]);
+    }
+
+    public function markAttendance(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'employee_id' => ['required', 'integer', 'exists:employees,id'],
+            'work_date' => ['required', 'date'],
+            'status' => ['required', 'in:present,late,absent,on_leave,half_day'],
+            'clock_in_time' => ['nullable', 'string', 'max:10'],
+            'clock_out_time' => ['nullable', 'string', 'max:10'],
+            'notes' => ['nullable', 'string', 'max:255'],
+        ]);
+
+        $clockIn = ! empty($validated['clock_in_time'])
+            ? Carbon::parse($validated['work_date'].' '.$validated['clock_in_time'])
+            : null;
+        $clockOut = ! empty($validated['clock_out_time'])
+            ? Carbon::parse($validated['work_date'].' '.$validated['clock_out_time'])
+            : null;
+        $workedMinutes = ($clockIn && $clockOut && $clockOut->gt($clockIn))
+            ? (int) $clockIn->diffInMinutes($clockOut)
+            : 0;
+
+        $log = AttendanceLog::updateOrCreate(
+            ['employee_id' => $validated['employee_id'], 'work_date' => $validated['work_date']],
+            [
+                'clock_in_at' => $clockIn,
+                'clock_out_at' => $clockOut,
+                'worked_minutes' => $workedMinutes,
+                'status' => $validated['status'],
+                'source' => 'manual',
+                'notes' => $validated['notes'] ?? null,
+            ]
+        );
+
+        AuditLogService::record('marked', $log, null, $log->toArray());
+
+        return response()->json(['message' => __('messages.crud.updated'), 'data' => $log], 201);
+    }
+
+    public function bulkImport(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'rows' => ['required', 'array', 'min:1'],
+            'rows.*.employee_code' => ['required', 'string'],
+            'rows.*.work_date' => ['required', 'date'],
+            'rows.*.status' => ['nullable', 'in:present,late,absent,on_leave,half_day'],
+            'rows.*.clock_in_time' => ['nullable', 'string'],
+            'rows.*.clock_out_time' => ['nullable', 'string'],
+        ]);
+
+        $employees = Employee::whereIn('employee_code', collect($validated['rows'])->pluck('employee_code'))
+            ->get()
+            ->keyBy('employee_code');
+
+        $imported = 0;
+        $skipped = [];
+
+        foreach ($validated['rows'] as $index => $row) {
+            $emp = $employees->get($row['employee_code']);
+            if (! $emp) {
+                $skipped[] = ['row' => $index + 1, 'employee_code' => $row['employee_code'], 'reason' => 'Employee not found'];
+                continue;
+            }
+            $clockIn = ! empty($row['clock_in_time']) ? Carbon::parse($row['work_date'].' '.$row['clock_in_time']) : null;
+            $clockOut = ! empty($row['clock_out_time']) ? Carbon::parse($row['work_date'].' '.$row['clock_out_time']) : null;
+            $worked = ($clockIn && $clockOut && $clockOut->gt($clockIn)) ? (int) $clockIn->diffInMinutes($clockOut) : 0;
+
+            AttendanceLog::updateOrCreate(
+                ['employee_id' => $emp->id, 'work_date' => $row['work_date']],
+                [
+                    'clock_in_at' => $clockIn,
+                    'clock_out_at' => $clockOut,
+                    'worked_minutes' => $worked,
+                    'status' => $row['status'] ?? 'present',
+                    'source' => 'biometric',
+                ]
+            );
+            $imported++;
+        }
+
+        return response()->json([
+            'message' => __('messages.import.completed'),
+            'imported' => $imported,
+            'skipped' => $skipped,
+        ]);
+    }
+
+    public function reports(Request $request): JsonResponse
+    {
+        $month = $request->integer('month', (int) now()->format('m'));
+        $year = $request->integer('year', (int) now()->format('Y'));
+
+        $logs = AttendanceLog::with('employee:id,employee_code,first_name,last_name,khmer_name')
+            ->whereYear('work_date', $year)
+            ->whereMonth('work_date', $month)
+            ->get()
+            ->groupBy('employee_id');
+
+        $summary = $logs->map(function ($group) {
+            $emp = $group->first()->employee;
+
+            return [
+                'employee_id' => $emp?->id,
+                'employee_code' => $emp?->employee_code,
+                'full_name' => $emp?->full_name,
+                'present_days' => $group->where('status', 'present')->count(),
+                'late_days' => $group->where('status', 'late')->count(),
+                'absent_days' => $group->where('status', 'absent')->count(),
+                'total_worked_hours' => round($group->sum('worked_minutes') / 60, 1),
+            ];
+        })->values();
+
+        return response()->json([
+            'year' => $year,
+            'month' => $month,
+            'data' => $summary,
+        ]);
+    }
+
     private function isWithinAnyGeoFence(float $lat, float $lng): bool
     {
         $fences = GeoFence::where('is_active', true)->get();
