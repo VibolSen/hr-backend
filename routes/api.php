@@ -94,6 +94,9 @@ Route::prefix('v1')->group(function () {
             Route::delete('/roles/{role}', [RbacController::class, 'destroyRole'])->middleware('permission:rbac.manage');
             Route::get('/permissions', [RbacController::class, 'permissions'])->middleware('permission:rbac.view');
             Route::get('/users', [RbacController::class, 'users'])->middleware('permission:rbac.view');
+            Route::post('/users', [RbacController::class, 'storeUser'])->middleware('permission:rbac.manage');
+            Route::put('/users/{user}', [RbacController::class, 'updateUser'])->middleware('permission:rbac.manage');
+            Route::delete('/users/{user}', [RbacController::class, 'destroyUser'])->middleware('permission:rbac.manage');
             Route::put('/users/{user}/roles', [RbacController::class, 'assignUserRoles'])->middleware('permission:rbac.manage');
             Route::get('/sso-providers', [RbacController::class, 'listSsoProviders'])->middleware('permission:rbac.view');
             Route::post('/sso-providers', [RbacController::class, 'upsertSsoProvider'])->middleware('permission:rbac.manage');

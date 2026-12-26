@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
+use App\Models\Employee;
 use App\Models\Permission;
 use App\Models\Role;
 use App\Models\SsoProvider;
@@ -11,6 +12,7 @@ use App\Services\AuditLogService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 
 class RbacController extends Controller
 {
@@ -102,13 +104,117 @@ class RbacController extends Controller
         ]);
     }
 
-    public function users(): JsonResponse
+    public function users(Request $request): JsonResponse
     {
-        $users = User::with(['roles', 'employee:id,user_id,employee_code,job_title,department_id'])
-            ->orderBy('name')
-            ->get();
+        $query = User::with(['roles', 'employee:id,user_id,employee_code,job_title,department_id']);
 
-        return response()->json(['data' => $users]);
+        if ($search = $request->string('search')->trim()->toString()) {
+            $query->where(function ($q) use ($search) {
+                $q->where('name', 'like', "%{$search}%")
+                    ->orWhere('email', 'like', "%{$search}%");
+            });
+        }
+        if ($status = $request->string('status')->toString()) {
+            $query->where('status', $status);
+        }
+
+        return response()->json(['data' => $query->orderBy('name')->get()]);
+    }
+
+    public function storeUser(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'name' => ['required', 'string', 'max:150'],
+            'email' => ['required', 'email', 'max:191', 'unique:users,email'],
+            'password' => ['required', 'string', 'min:8'],
+            'locale' => ['nullable', 'in:en,km'],
+            'status' => ['nullable', 'in:active,inactive'],
+            'role_id' => ['nullable', 'integer', 'exists:roles,id'],
+            'employee_id' => ['nullable', 'integer', 'exists:employees,id'],
+        ]);
+
+        $user = User::create([
+            'name' => $validated['name'],
+            'email' => $validated['email'],
+            'password' => $validated['password'],
+            'locale' => $validated['locale'] ?? 'en',
+            'timezone' => 'Asia/Phnom_Penh',
+            'currency' => 'USD',
+            'status' => $validated['status'] ?? 'active',
+        ]);
+
+        $roleId = $validated['role_id'] ?? Role::where('slug', 'employee')->value('id');
+        if ($roleId) {
+            $user->roles()->attach($roleId);
+        }
+
+        if (! empty($validated['employee_id'])) {
+            Employee::where('id', $validated['employee_id'])
+                ->whereNull('user_id')
+                ->update(['user_id' => $user->id]);
+        }
+
+        AuditLogService::record('created', $user, null, $user->only(['name', 'email', 'status', 'locale']));
+
+        return response()->json([
+            'message' => __('messages.crud.created'),
+            'data' => $user->load(['roles', 'employee:id,user_id,employee_code,job_title,department_id']),
+        ], 201);
+    }
+
+    public function updateUser(Request $request, User $user): JsonResponse
+    {
+        $validated = $request->validate([
+            'name' => ['sometimes', 'required', 'string', 'max:150'],
+            'email' => ['sometimes', 'required', 'email', 'max:191', Rule::unique('users', 'email')->ignore($user->id)],
+            'password' => ['nullable', 'string', 'min:8'],
+            'locale' => ['sometimes', 'in:en,km'],
+            'status' => ['sometimes', 'in:active,inactive'],
+            'role_id' => ['nullable', 'integer', 'exists:roles,id'],
+        ]);
+
+        if (($validated['status'] ?? null) === 'inactive' && $user->id === $request->user()->id) {
+            return response()->json(['message' => __('messages.rbac.cannot_deactivate_self')], 422);
+        }
+
+        $old = $user->only(['name', 'email', 'status', 'locale']);
+        $updates = collect($validated)->only(['name', 'email', 'locale', 'status'])->all();
+        if (! empty($validated['password'])) {
+            $updates['password'] = $validated['password'];
+        }
+
+        $user->update($updates);
+
+        if (isset($validated['role_id'])) {
+            $user->roles()->sync([$validated['role_id']]);
+        }
+
+        if ($user->status === 'inactive') {
+            $user->tokens()->delete();
+        }
+
+        AuditLogService::record('updated', $user, $old, $user->only(['name', 'email', 'status', 'locale']));
+
+        return response()->json([
+            'message' => __('messages.crud.updated'),
+            'data' => $user->fresh(['roles', 'employee:id,user_id,employee_code,job_title,department_id']),
+        ]);
+    }
+
+    public function destroyUser(Request $request, User $user): JsonResponse
+    {
+        if ($user->id === $request->user()->id) {
+            return response()->json(['message' => __('messages.rbac.cannot_delete_self')], 422);
+        }
+
+        $old = $user->only(['id', 'name', 'email', 'status']);
+        Employee::where('user_id', $user->id)->update(['user_id' => null]);
+        $user->tokens()->delete();
+        $user->delete();
+
+        AuditLogService::record('deleted', 'User', $old, null);
+
+        return response()->json(['message' => __('messages.crud.deleted')]);
     }
 
     public function assignUserRoles(Request $request, User $user): JsonResponse
