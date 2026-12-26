@@ -383,6 +383,8 @@ Route::prefix('v1')->group(function () {
         Route::get('/settings/company', [EnterpriseController::class, 'companySettings']);
         Route::put('/settings/company', [EnterpriseController::class, 'updateCompanySettings'])->middleware('permission:rbac.manage');
         Route::post('/settings/company/logo', [EnterpriseController::class, 'uploadCompanyLogo'])->middleware('permission:rbac.manage');
+        Route::get('/settings/security-policy', [EnterpriseController::class, 'securityPolicy'])->middleware('permission:rbac.view');
+        Route::put('/settings/security-policy', [EnterpriseController::class, 'updateSecurityPolicy'])->middleware('permission:rbac.manage');
 
         Route::get('/settings/notification-channels', [EnterpriseController::class, 'notificationChannels'])->middleware('permission:rbac.manage');
         Route::put('/settings/notification-channels/{channel}', [EnterpriseController::class, 'updateNotificationChannel'])->middleware('permission:rbac.manage');

@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Employee;
 use App\Models\Permission;
 use App\Models\Role;
+use App\Models\SecurityPolicy;
 use App\Models\SsoProvider;
 use App\Models\User;
 use App\Services\AuditLogService;
@@ -131,10 +132,11 @@ class RbacController extends Controller
 
     public function storeUser(Request $request): JsonResponse
     {
+        $policy = SecurityPolicy::current();
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:150'],
             'email' => ['required', 'email', 'max:191', 'unique:users,email'],
-            'password' => ['required', 'string', 'min:8'],
+            'password' => ['required', 'string', $policy->passwordRule()],
             'locale' => ['nullable', 'in:en,km'],
             'status' => ['nullable', 'in:active,inactive'],
             'role_id' => ['nullable', 'integer', 'exists:roles,id'],
@@ -172,10 +174,11 @@ class RbacController extends Controller
 
     public function updateUser(Request $request, User $user): JsonResponse
     {
+        $policy = SecurityPolicy::current();
         $validated = $request->validate([
             'name' => ['sometimes', 'required', 'string', 'max:150'],
             'email' => ['sometimes', 'required', 'email', 'max:191', Rule::unique('users', 'email')->ignore($user->id)],
-            'password' => ['nullable', 'string', 'min:8'],
+            'password' => ['nullable', 'string', $policy->passwordRule()],
             'locale' => ['sometimes', 'in:en,km'],
             'status' => ['sometimes', 'in:active,inactive'],
             'role_id' => ['nullable', 'integer', 'exists:roles,id'],
@@ -221,8 +224,9 @@ class RbacController extends Controller
 
     public function resetUserPassword(Request $request, User $user): JsonResponse
     {
+        $policy = SecurityPolicy::current();
         $validated = $request->validate([
-            'password' => ['required', 'string', 'min:8'],
+            'password' => ['required', 'string', $policy->passwordRule()],
             'revoke_sessions' => ['sometimes', 'boolean'],
             'must_change_password' => ['sometimes', 'boolean'],
         ]);

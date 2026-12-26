@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\V1;
 use App\Http\Controllers\Controller;
 use App\Models\EmployeeContact;
 use App\Models\Role;
+use App\Models\SecurityPolicy;
 use App\Models\SsoProvider;
 use App\Models\User;
 use App\Services\AuditLogService;
@@ -25,10 +26,11 @@ class AuthController extends Controller
 
     public function register(Request $request): JsonResponse
     {
+        $policy = SecurityPolicy::current();
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:150'],
             'email' => ['required', 'email', 'max:191', 'unique:users,email'],
-            'password' => ['required', 'string', 'min:8', 'confirmed'],
+            'password' => ['required', 'string', $policy->passwordRule(), 'confirmed'],
             'locale' => ['nullable', 'in:en,km'],
             'timezone' => ['nullable', 'string', 'max:64'],
             'currency' => ['nullable', 'string', 'max:10'],
@@ -38,6 +40,7 @@ class AuthController extends Controller
             'name' => $validated['name'],
             'email' => $validated['email'],
             'password' => $validated['password'],
+            'password_changed_at' => now(),
             'locale' => $validated['locale'] ?? 'en',
             'timezone' => $validated['timezone'] ?? 'Asia/Phnom_Penh',
             'currency' => $validated['currency'] ?? 'USD',
@@ -49,7 +52,8 @@ class AuthController extends Controller
             $user->roles()->attach($employeeRole->id);
         }
 
-        $token = $user->createToken('hrm-web')->plainTextToken;
+        $expiresAt = $policy->session_lifetime_minutes > 0 ? now()->addMinutes($policy->session_lifetime_minutes) : null;
+        $token = $user->createToken('hrm-web', ['*'], $expiresAt)->plainTextToken;
         AuditLogService::record('registered', $user, null, ['email' => $user->email], $user->id);
 
         return response()->json([
@@ -61,6 +65,7 @@ class AuthController extends Controller
 
     public function login(Request $request): JsonResponse
     {
+        $policy = SecurityPolicy::current();
         $validated = $request->validate([
             'email' => ['required', 'email'],
             'password' => ['required', 'string'],
@@ -69,7 +74,28 @@ class AuthController extends Controller
 
         $user = User::where('email', $validated['email'])->first();
 
+        if ($user && $user->locked_until && now()->lt($user->locked_until)) {
+            return response()->json([
+                'message' => __('messages.auth.account_locked'),
+                'locked_until' => $user->locked_until->toIso8601String(),
+            ], 423);
+        }
+
         if (! $user || ! Hash::check($validated['password'], $user->password)) {
+            if ($user) {
+                $attempts = ($user->failed_login_attempts ?? 0) + 1;
+                $lockUntil = ($policy->max_login_attempts > 0 && $attempts >= $policy->max_login_attempts)
+                    ? now()->addMinutes(max(1, (int) $policy->lockout_minutes))
+                    : null;
+                $user->forceFill([
+                    'failed_login_attempts' => $lockUntil ? 0 : $attempts,
+                    'locked_until' => $lockUntil,
+                ])->save();
+                if ($lockUntil) {
+                    AuditLogService::record('account_locked', $user, null, ['locked_until' => $lockUntil->toIso8601String()], $user->id);
+                }
+            }
+
             return response()->json(['message' => __('messages.auth.invalid_credentials')], 401);
         }
 
@@ -100,8 +126,14 @@ class AuthController extends Controller
             }
         }
 
-        $user->forceFill(['last_login_at' => now()])->save();
-        $token = $user->createToken('hrm-web')->plainTextToken;
+        $user->forceFill([
+            'last_login_at' => now(),
+            'failed_login_attempts' => 0,
+            'locked_until' => null,
+        ])->save();
+
+        $expiresAt = $policy->session_lifetime_minutes > 0 ? now()->addMinutes($policy->session_lifetime_minutes) : null;
+        $token = $user->createToken('hrm-web', ['*'], $expiresAt)->plainTextToken;
 
         AuditLogService::record('login', $user, null, ['email' => $user->email], $user->id);
 
@@ -157,10 +189,11 @@ class AuthController extends Controller
 
     public function resetPassword(Request $request): JsonResponse
     {
+        $policy = SecurityPolicy::current();
         $validated = $request->validate([
             'email' => ['required', 'email'],
             'token' => ['required', 'string'],
-            'password' => ['required', 'string', 'min:8', 'confirmed'],
+            'password' => ['required', 'string', $policy->passwordRule(), 'confirmed'],
         ]);
 
         $record = DB::table('password_reset_tokens')->where('email', $validated['email'])->first();
@@ -179,7 +212,13 @@ class AuthController extends Controller
             return response()->json(['message' => __('messages.auth.reset_token_invalid')], 422);
         }
 
-        $user->update(['password' => $validated['password']]);
+        $user->update([
+            'password' => $validated['password'],
+            'must_change_password' => false,
+            'password_changed_at' => now(),
+            'failed_login_attempts' => 0,
+            'locked_until' => null,
+        ]);
         $user->tokens()->delete();
         DB::table('password_reset_tokens')->where('email', $validated['email'])->delete();
 
@@ -351,9 +390,10 @@ class AuthController extends Controller
 
     public function changePassword(Request $request): JsonResponse
     {
+        $policy = SecurityPolicy::current();
         $validated = $request->validate([
             'current_password' => ['required', 'string'],
-            'password' => ['required', 'string', 'min:8', 'confirmed'],
+            'password' => ['required', 'string', $policy->passwordRule(), 'confirmed'],
         ]);
 
         $user = $request->user();
@@ -364,6 +404,7 @@ class AuthController extends Controller
         $user->update([
             'password' => $validated['password'],
             'must_change_password' => false,
+            'password_changed_at' => now(),
         ]);
         AuditLogService::record('password_changed', $user, null, ['changed_at' => now()->toIso8601String()], $user->id);
 
@@ -541,6 +582,13 @@ class AuthController extends Controller
     private function formatUser(User $user): array
     {
         $user->loadMissing(['roles', 'employee.department', 'employee.location', 'employee.contacts']);
+        $policy = SecurityPolicy::current();
+
+        $mfaSetupRequired = ! $user->mfa_enabled && $policy->requiresMfaFor($user);
+        $lastPwdAt = $user->password_changed_at ?? $user->created_at;
+        $passwordExpired = $policy->password_expiry_days > 0
+            && $lastPwdAt
+            && Carbon::parse($lastPwdAt)->diffInDays(now()) >= $policy->password_expiry_days;
 
         $avatarUrl = $user->avatar_path
             ? url('/api/v1/auth/avatar/'.$user->id.'?v='.md5($user->avatar_path))
@@ -555,7 +603,9 @@ class AuthController extends Controller
             'currency' => $user->currency,
             'status' => $user->status,
             'mfa_enabled' => $user->mfa_enabled,
+            'mfa_setup_required' => $mfaSetupRequired,
             'must_change_password' => (bool) $user->must_change_password,
+            'password_expired' => $passwordExpired,
             'avatar_path' => $user->avatar_path,
             'avatar_url' => $avatarUrl,
             'last_login_at' => $user->last_login_at,

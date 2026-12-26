@@ -4,6 +4,7 @@ return [
     'auth' => [
         'invalid_credentials' => 'Invalid email or password.',
         'account_inactive' => 'Your account is currently inactive. Please contact HR.',
+        'account_locked' => 'Account temporarily locked due to too many failed login attempts. Please try again later.',
         'login_success' => 'Logged in successfully.',
         'logout_success' => 'Logged out successfully.',
         'register_success' => 'Account registered successfully.',

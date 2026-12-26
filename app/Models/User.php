@@ -25,6 +25,9 @@ class User extends Authenticatable
         'status',
         'mfa_enabled',
         'must_change_password',
+        'failed_login_attempts',
+        'locked_until',
+        'password_changed_at',
         'mfa_secret',
         'mfa_recovery_codes',
         'sso_provider',
@@ -47,6 +50,8 @@ class User extends Authenticatable
             'password' => 'hashed',
             'mfa_enabled' => 'boolean',
             'must_change_password' => 'boolean',
+            'locked_until' => 'datetime',
+            'password_changed_at' => 'datetime',
             'mfa_recovery_codes' => 'array',
             'last_login_at' => 'datetime',
         ];

@@ -9,6 +9,7 @@ use App\Models\Employee;
 use App\Models\HelpdeskTicket;
 use App\Models\HrDocument;
 use App\Models\NotificationChannel;
+use App\Models\SecurityPolicy;
 use App\Models\UserNotificationPreference;
 use App\Services\AuditLogService;
 use Illuminate\Http\JsonResponse;
@@ -298,6 +299,37 @@ class EnterpriseController extends Controller
             'employees' => $employees,
             'documents' => $documents,
             'tickets' => $tickets,
+        ]);
+    }
+
+    // Dynamic Organization Security Policy
+    public function securityPolicy(): JsonResponse
+    {
+        return response()->json(['data' => SecurityPolicy::current()]);
+    }
+
+    public function updateSecurityPolicy(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'min_password_length' => ['sometimes', 'integer', 'min:6', 'max:32'],
+            'require_uppercase' => ['sometimes', 'boolean'],
+            'require_numbers' => ['sometimes', 'boolean'],
+            'require_symbols' => ['sometimes', 'boolean'],
+            'password_expiry_days' => ['sometimes', 'integer', 'min:0', 'max:365'],
+            'mfa_enforcement' => ['sometimes', 'in:optional,admins_only,all_users'],
+            'max_login_attempts' => ['sometimes', 'integer', 'min:1', 'max:20'],
+            'lockout_minutes' => ['sometimes', 'integer', 'min:1', 'max:1440'],
+            'session_lifetime_minutes' => ['sometimes', 'integer', 'min:15', 'max:43200'],
+        ]);
+
+        $policy = SecurityPolicy::current();
+        $old = $policy->toArray();
+        $policy->update($validated);
+        AuditLogService::record('security_policy_updated', $policy, $old, $policy->fresh()->toArray());
+
+        return response()->json([
+            'message' => __('messages.crud.updated'),
+            'data' => $policy->fresh(),
         ]);
     }
 }
