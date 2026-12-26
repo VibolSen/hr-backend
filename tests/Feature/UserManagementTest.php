@@ -64,4 +64,42 @@ class UserManagementTest extends TestCase
         $this->deleteJson("/api/v1/rbac/users/{$userId}")->assertOk();
         $this->assertDatabaseMissing('users', ['id' => $userId]);
     }
+
+    public function test_admin_quick_reset_password_reset_mfa_and_revoke_sessions(): void
+    {
+        $admin = User::factory()->create();
+        $superRole = Role::create(['name' => 'Super Admin', 'slug' => 'super_admin']);
+        $admin->roles()->attach($superRole->id);
+
+        $target = User::factory()->create([
+            'mfa_enabled' => true,
+            'mfa_secret' => 'TESTSECRET',
+        ]);
+        $target->createToken('device-1');
+        $target->createToken('device-2');
+
+        Sanctum::actingAs($admin);
+
+        // Quick reset password + force change + revoke sessions
+        $this->postJson("/api/v1/rbac/users/{$target->id}/reset-password", [
+            'password' => 'AdminReset99!',
+            'revoke_sessions' => true,
+            'must_change_password' => true,
+        ])->assertOk()->assertJsonPath('revoked_sessions', 2);
+
+        $target->refresh();
+        $this->assertTrue(Hash::check('AdminReset99!', $target->password));
+        $this->assertTrue($target->must_change_password);
+        $this->assertEquals(0, $target->tokens()->count());
+
+        // Reset MFA
+        $this->postJson("/api/v1/rbac/users/{$target->id}/reset-mfa")->assertOk();
+        $this->assertFalse($target->fresh()->mfa_enabled);
+
+        // Revoke sessions endpoint
+        $target->createToken('device-3');
+        $this->postJson("/api/v1/rbac/users/{$target->id}/revoke-sessions")
+            ->assertOk()
+            ->assertJsonPath('revoked_count', 1);
+    }
 }

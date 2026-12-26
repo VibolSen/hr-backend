@@ -106,7 +106,8 @@ class RbacController extends Controller
 
     public function users(Request $request): JsonResponse
     {
-        $query = User::with(['roles', 'employee:id,user_id,employee_code,job_title,department_id']);
+        $query = User::with(['roles', 'employee:id,user_id,employee_code,first_name,last_name,job_title,department_id'])
+            ->withCount('tokens');
 
         if ($search = $request->string('search')->trim()->toString()) {
             $query->where(function ($q) use ($search) {
@@ -118,7 +119,14 @@ class RbacController extends Controller
             $query->where('status', $status);
         }
 
-        return response()->json(['data' => $query->orderBy('name')->get()]);
+        $unlinkedEmployees = Employee::whereNull('user_id')
+            ->orderBy('employee_code')
+            ->get(['id', 'employee_code', 'first_name', 'last_name', 'job_title']);
+
+        return response()->json([
+            'data' => $query->orderBy('name')->get(),
+            'unlinked_employees' => $unlinkedEmployees,
+        ]);
     }
 
     public function storeUser(Request $request): JsonResponse
@@ -171,6 +179,7 @@ class RbacController extends Controller
             'locale' => ['sometimes', 'in:en,km'],
             'status' => ['sometimes', 'in:active,inactive'],
             'role_id' => ['nullable', 'integer', 'exists:roles,id'],
+            'employee_id' => ['nullable', 'integer', 'exists:employees,id'],
         ]);
 
         if (($validated['status'] ?? null) === 'inactive' && $user->id === $request->user()->id) {
@@ -189,6 +198,15 @@ class RbacController extends Controller
             $user->roles()->sync([$validated['role_id']]);
         }
 
+        if (array_key_exists('employee_id', $validated)) {
+            Employee::where('user_id', $user->id)->update(['user_id' => null]);
+            if (! empty($validated['employee_id'])) {
+                Employee::where('id', $validated['employee_id'])
+                    ->whereNull('user_id')
+                    ->update(['user_id' => $user->id]);
+            }
+        }
+
         if ($user->status === 'inactive') {
             $user->tokens()->delete();
         }
@@ -197,7 +215,67 @@ class RbacController extends Controller
 
         return response()->json([
             'message' => __('messages.crud.updated'),
-            'data' => $user->fresh(['roles', 'employee:id,user_id,employee_code,job_title,department_id']),
+            'data' => $user->fresh(['roles', 'employee:id,user_id,employee_code,first_name,last_name,job_title,department_id']),
+        ]);
+    }
+
+    public function resetUserPassword(Request $request, User $user): JsonResponse
+    {
+        $validated = $request->validate([
+            'password' => ['required', 'string', 'min:8'],
+            'revoke_sessions' => ['sometimes', 'boolean'],
+            'must_change_password' => ['sometimes', 'boolean'],
+        ]);
+
+        $user->update([
+            'password' => $validated['password'],
+            'must_change_password' => $validated['must_change_password'] ?? true,
+        ]);
+
+        $revoked = 0;
+        if ($validated['revoke_sessions'] ?? true) {
+            $revoked = $user->tokens()->delete();
+        }
+
+        AuditLogService::record('admin_password_reset', $user, null, [
+            'revoked_sessions' => $revoked,
+            'must_change_password' => (bool) $user->must_change_password,
+        ]);
+
+        return response()->json([
+            'message' => __('messages.profile.password_changed'),
+            'revoked_sessions' => $revoked,
+        ]);
+    }
+
+    public function resetUserMfa(User $user): JsonResponse
+    {
+        $user->forceFill([
+            'mfa_enabled' => false,
+            'mfa_secret' => null,
+            'mfa_recovery_codes' => null,
+        ])->save();
+
+        AuditLogService::record('admin_mfa_reset', $user, null, ['mfa_enabled' => false]);
+
+        return response()->json([
+            'message' => __('messages.auth.mfa_disabled'),
+        ]);
+    }
+
+    public function revokeUserSessions(Request $request, User $user): JsonResponse
+    {
+        $query = $user->tokens();
+        if ($user->id === $request->user()->id && $request->user()->currentAccessToken()) {
+            $query->where('id', '!=', $request->user()->currentAccessToken()->id);
+        }
+        $revoked = $query->delete();
+
+        AuditLogService::record('admin_sessions_revoked', $user, null, ['revoked_count' => $revoked]);
+
+        return response()->json([
+            'message' => __('messages.profile.session_revoked'),
+            'revoked_count' => $revoked,
         ]);
     }
 

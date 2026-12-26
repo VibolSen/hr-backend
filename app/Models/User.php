@@ -24,6 +24,7 @@ class User extends Authenticatable
         'currency',
         'status',
         'mfa_enabled',
+        'must_change_password',
         'mfa_secret',
         'mfa_recovery_codes',
         'sso_provider',
@@ -45,6 +46,7 @@ class User extends Authenticatable
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
             'mfa_enabled' => 'boolean',
+            'must_change_password' => 'boolean',
             'mfa_recovery_codes' => 'array',
             'last_login_at' => 'datetime',
         ];

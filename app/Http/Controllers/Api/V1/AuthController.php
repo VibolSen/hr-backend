@@ -361,7 +361,10 @@ class AuthController extends Controller
             return response()->json(['message' => __('messages.profile.current_password_invalid')], 422);
         }
 
-        $user->update(['password' => $validated['password']]);
+        $user->update([
+            'password' => $validated['password'],
+            'must_change_password' => false,
+        ]);
         AuditLogService::record('password_changed', $user, null, ['changed_at' => now()->toIso8601String()], $user->id);
 
         return response()->json(['message' => __('messages.profile.password_changed')]);
@@ -552,6 +555,7 @@ class AuthController extends Controller
             'currency' => $user->currency,
             'status' => $user->status,
             'mfa_enabled' => $user->mfa_enabled,
+            'must_change_password' => (bool) $user->must_change_password,
             'avatar_path' => $user->avatar_path,
             'avatar_url' => $avatarUrl,
             'last_login_at' => $user->last_login_at,
