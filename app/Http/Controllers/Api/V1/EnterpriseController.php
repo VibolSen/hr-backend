@@ -3,17 +3,21 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
+use App\Models\AppNotification;
 use App\Models\CompanyAsset;
 use App\Models\CompanySetting;
 use App\Models\Employee;
 use App\Models\HelpdeskTicket;
 use App\Models\HrDocument;
+use App\Models\HrSystemSetting;
 use App\Models\NotificationChannel;
 use App\Models\SecurityPolicy;
 use App\Models\UserNotificationPreference;
 use App\Services\AuditLogService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -239,6 +243,26 @@ class EnterpriseController extends Controller
         return response()->json(['message' => __('messages.crud.updated'), 'data' => $companyAsset->fresh()]);
     }
 
+    public function updateAsset(Request $request, CompanyAsset $companyAsset): JsonResponse
+    {
+        $validated = $request->validate([
+            'asset_tag' => ['sometimes', 'string', 'max:60', 'unique:company_assets,asset_tag,' . $companyAsset->id],
+            'name' => ['sometimes', 'string', 'max:180'],
+            'category' => ['sometimes', 'in:laptop,monitor,phone,badge,accessory'],
+            'serial_number' => ['nullable', 'string', 'max:120'],
+            'notes' => ['nullable', 'string'],
+        ]);
+
+        $old = $companyAsset->toArray();
+        $companyAsset->update($validated);
+        AuditLogService::record('updated', $companyAsset, $old, $companyAsset->fresh()->toArray());
+
+        return response()->json([
+            'message' => __('messages.crud.updated'),
+            'data' => $companyAsset->fresh()->load('assignedEmployee:id,employee_code,first_name,last_name'),
+        ]);
+    }
+
     public function destroyAsset(CompanyAsset $companyAsset): JsonResponse
     {
         $companyAsset->delete();
@@ -330,6 +354,122 @@ class EnterpriseController extends Controller
         return response()->json([
             'message' => __('messages.crud.updated'),
             'data' => $policy->fresh(),
+        ]);
+    }
+
+    // Dynamic HR, Attendance & Payroll Rules
+    public function hrRules(): JsonResponse
+    {
+        return response()->json(['data' => HrSystemSetting::current()]);
+    }
+
+    public function updateHrRules(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'working_days' => ['sometimes', 'array', 'min:1'],
+            'working_days.*' => ['in:mon,tue,wed,thu,fri,sat,sun'],
+            'late_grace_minutes' => ['sometimes', 'integer', 'min:0', 'max:120'],
+            'overtime_weekday_multiplier' => ['sometimes', 'numeric', 'min:1', 'max:3'],
+            'overtime_holiday_multiplier' => ['sometimes', 'numeric', 'min:1', 'max:4'],
+            'strict_geofence' => ['sometimes', 'boolean'],
+            'payroll_pay_day' => ['sometimes', 'integer', 'min:1', 'max:31'],
+            'usd_to_khr_rate' => ['sometimes', 'numeric', 'min:100', 'max:100000'],
+            'default_tax_rate_percent' => ['sometimes', 'numeric', 'min:0', 'max:50'],
+            'default_nssf_rate_percent' => ['sometimes', 'numeric', 'min:0', 'max:20'],
+            'bank_transfer_format' => ['sometimes', 'in:aba,acleda,wing,generic'],
+        ]);
+
+        $rules = HrSystemSetting::current();
+        $old = $rules->toArray();
+        $rules->update($validated);
+        AuditLogService::record('hr_rules_updated', $rules, $old, $rules->fresh()->toArray());
+
+        return response()->json([
+            'message' => __('messages.crud.updated'),
+            'data' => $rules->fresh(),
+        ]);
+    }
+
+    // Dynamic Test Notification Channel Sender
+    public function testNotificationChannel(Request $request, string $channel): JsonResponse
+    {
+        $record = NotificationChannel::where('channel', $channel)->firstOrFail();
+        $delivery = 'in_app_logged';
+
+        $webhookUrl = $record->config_json['webhook_url'] ?? null;
+        if ($record->is_enabled && is_string($webhookUrl) && Str::startsWith($webhookUrl, ['https://', 'http://'])) {
+            try {
+                Http::timeout(4)->post($webhookUrl, [
+                    'text' => "[HRM System] Test notification from {$channel} channel at " . now()->toDateTimeString(),
+                ]);
+                $delivery = 'webhook_dispatched';
+            } catch (\Throwable) {
+                $delivery = 'webhook_unreachable';
+            }
+        }
+
+        AppNotification::create([
+            'user_id' => $request->user()->id,
+            'channel' => 'in_app',
+            'title_en' => "Test Alert ({$channel})",
+            'title_km' => "សាកល្បងការជូនដំណឹង ({$channel})",
+            'body_en' => "Channel '{$channel}' test executed ({$delivery}).",
+            'body_km' => "បានសាកល្បងឆានែល '{$channel}' ({$delivery})។",
+            'action_url' => '/settings?tab=notifications',
+        ]);
+
+        AuditLogService::record('notification_channel_tested', $record, null, ['delivery' => $delivery]);
+
+        return response()->json([
+            'message' => __('messages.crud.created'),
+            'delivery' => $delivery,
+        ]);
+    }
+
+    // Dynamic Backup & System Maintenance (MinIO + Artisan)
+    public function listBackups(): JsonResponse
+    {
+        $disk = Storage::disk(config('filesystems.default'));
+        $items = [];
+        try {
+            $files = $disk->files('backups');
+            foreach ($files as $path) {
+                $items[] = [
+                    'path' => $path,
+                    'name' => basename($path),
+                    'size_bytes' => $disk->size($path),
+                    'last_modified' => date('c', $disk->lastModified($path)),
+                ];
+            }
+            usort($items, fn ($a, $b) => strcmp($b['last_modified'], $a['last_modified']));
+        } catch (\Throwable) {
+            $items = [];
+        }
+
+        return response()->json(['data' => array_slice($items, 0, 20)]);
+    }
+
+    public function triggerBackup(Request $request): JsonResponse
+    {
+        Artisan::call('hrm:db-backup');
+        $output = trim(Artisan::output());
+        AuditLogService::record('manual_backup_triggered', 'System', null, ['output' => $output]);
+
+        return response()->json([
+            'message' => __('messages.crud.created'),
+            'output' => $output,
+        ], 201);
+    }
+
+    public function triggerOffboardingDeactivate(Request $request): JsonResponse
+    {
+        Artisan::call('hrm:offboarding-deactivate');
+        $output = trim(Artisan::output());
+        AuditLogService::record('offboarding_deactivate_triggered', 'System', null, ['output' => $output]);
+
+        return response()->json([
+            'message' => __('messages.crud.updated'),
+            'output' => $output,
         ]);
     }
 }

@@ -4,12 +4,15 @@ use App\Http\Controllers\Api\V1\AnalyticsAiController;
 use App\Http\Controllers\Api\V1\AttendanceController;
 use App\Http\Controllers\Api\V1\AuditLogController;
 use App\Http\Controllers\Api\V1\AuthController;
+use App\Http\Controllers\Api\V1\ChatController;
 use App\Http\Controllers\Api\V1\ComplianceWorkflowController;
+use App\Http\Controllers\Api\V1\ContractLoanController;
 use App\Http\Controllers\Api\V1\DashboardController;
 use App\Http\Controllers\Api\V1\DocumentController;
 use App\Http\Controllers\Api\V1\EmployeeController;
 use App\Http\Controllers\Api\V1\EngagementController;
 use App\Http\Controllers\Api\V1\EnterpriseController;
+use App\Http\Controllers\Api\V1\HrExtrasController;
 use App\Http\Controllers\Api\V1\EssController;
 use App\Http\Controllers\Api\V1\IntegrationMcpController;
 use App\Http\Controllers\Api\V1\LearningController;
@@ -152,6 +155,7 @@ Route::prefix('v1')->group(function () {
         Route::delete('/employees/{employee}/dependents/{dependent}', [EmployeeController::class, 'destroyDependent']);
         Route::post('/employees/{employee}/histories', [EmployeeController::class, 'addHistory'])->middleware('permission:employees.manage');
         Route::post('/employees/{employee}/documents', [EmployeeController::class, 'uploadDocument'])->middleware('permission:employees.manage');
+        Route::get('/employees/{employee}/documents/{employeeDocument}/view', [EmployeeController::class, 'viewDocument']);
 
         // Audit Logs
         Route::get('/audit-logs', [AuditLogController::class, 'index'])->middleware('permission:audit.view');
@@ -169,6 +173,7 @@ Route::prefix('v1')->group(function () {
 
             Route::get('/holidays', [LeaveController::class, 'holidays']);
             Route::post('/holidays', [LeaveController::class, 'storeHoliday'])->middleware('permission:leave.manage');
+            Route::put('/holidays/{publicHoliday}', [LeaveController::class, 'updateHoliday'])->middleware('permission:leave.manage');
             Route::delete('/holidays/{publicHoliday}', [LeaveController::class, 'destroyHoliday'])->middleware('permission:leave.manage');
 
             Route::post('/accrual/run', [LeaveController::class, 'runAccrual'])->middleware('permission:leave.manage');
@@ -252,11 +257,18 @@ Route::prefix('v1')->group(function () {
         Route::prefix('documents')->group(function () {
             Route::get('/templates', [DocumentController::class, 'templates']);
             Route::post('/templates', [DocumentController::class, 'storeTemplate'])->middleware('permission:employees.manage');
+            Route::put('/templates/{documentTemplate}', [DocumentController::class, 'updateTemplate'])->middleware('permission:employees.manage');
+            Route::delete('/templates/{documentTemplate}', [DocumentController::class, 'destroyTemplate'])->middleware('permission:employees.manage');
             Route::get('/', [DocumentController::class, 'index']);
             Route::post('/', [DocumentController::class, 'store'])->middleware('permission:employees.manage');
+            Route::put('/{hrDocument}', [DocumentController::class, 'update'])->middleware('permission:employees.manage');
+            Route::delete('/{hrDocument}', [DocumentController::class, 'destroy'])->middleware('permission:employees.manage');
             Route::post('/{hrDocument}/versions', [DocumentController::class, 'uploadVersion'])->middleware('permission:employees.manage');
+            Route::get('/{hrDocument}/view', [DocumentController::class, 'viewFile']);
+            Route::post('/{hrDocument}/request-signature', [DocumentController::class, 'requestSignature'])->middleware('permission:employees.manage');
             Route::get('/signatures', [DocumentController::class, 'signatureRequests']);
             Route::post('/signatures/{signatureRequest}/sign', [DocumentController::class, 'sign']);
+            Route::delete('/signatures/{signatureRequest}', [DocumentController::class, 'destroySignatureRequest'])->middleware('permission:employees.manage');
         });
 
         // Phase 2: Manager Self-Service (Task 14)
@@ -290,6 +302,19 @@ Route::prefix('v1')->group(function () {
             Route::get('/expenses', [PayrollController::class, 'expenses']);
             Route::post('/expenses', [PayrollController::class, 'storeExpense']);
             Route::post('/expenses/{expenseClaim}/decide', [PayrollController::class, 'decideExpense'])->middleware('permission:leave.approve');
+
+            Route::get('/loans', [ContractLoanController::class, 'loans']);
+            Route::post('/loans', [ContractLoanController::class, 'storeLoan']);
+            Route::post('/loans/{employeeLoan}/decide', [ContractLoanController::class, 'decideLoan'])->middleware('permission:leave.approve');
+            Route::delete('/loans/{employeeLoan}', [ContractLoanController::class, 'destroyLoan']);
+        });
+
+        // Employee Contracts & Probation Tracker (Cambodia FDC / UDC)
+        Route::prefix('contracts')->group(function () {
+            Route::get('/', [ContractLoanController::class, 'contracts']);
+            Route::post('/', [ContractLoanController::class, 'storeContract'])->middleware('permission:employees.manage');
+            Route::put('/{employeeContract}', [ContractLoanController::class, 'updateContract'])->middleware('permission:employees.manage');
+            Route::delete('/{employeeContract}', [ContractLoanController::class, 'destroyContract'])->middleware('permission:employees.manage');
         });
 
         // Phase 3: Recruitment & ATS (Tasks 17-19)
@@ -358,6 +383,7 @@ Route::prefix('v1')->group(function () {
 
         Route::prefix('notifications')->group(function () {
             Route::get('/', [ComplianceWorkflowController::class, 'notifications']);
+            Route::post('/read-all', [ComplianceWorkflowController::class, 'markAllNotificationsRead']);
             Route::post('/{appNotification}/read', [ComplianceWorkflowController::class, 'markNotificationRead']);
         });
 
@@ -366,6 +392,8 @@ Route::prefix('v1')->group(function () {
             Route::get('/hr', [AnalyticsAiController::class, 'hrAnalytics']);
             Route::post('/reports', [AnalyticsAiController::class, 'storeCustomReport']);
             Route::get('/reports/{customReport}/run', [AnalyticsAiController::class, 'runCustomReport']);
+            Route::get('/reports/{customReport}/export/{format}', [AnalyticsAiController::class, 'exportCustomReport']);
+            Route::delete('/reports/{customReport}', [AnalyticsAiController::class, 'destroyCustomReport']);
         });
         Route::post('/ai/assistant', [AnalyticsAiController::class, 'aiAssistant']);
 
@@ -385,18 +413,45 @@ Route::prefix('v1')->group(function () {
         Route::post('/settings/company/logo', [EnterpriseController::class, 'uploadCompanyLogo'])->middleware('permission:rbac.manage');
         Route::get('/settings/security-policy', [EnterpriseController::class, 'securityPolicy'])->middleware('permission:rbac.view');
         Route::put('/settings/security-policy', [EnterpriseController::class, 'updateSecurityPolicy'])->middleware('permission:rbac.manage');
+        Route::get('/settings/hr-rules', [EnterpriseController::class, 'hrRules'])->middleware('permission:rbac.view');
+        Route::put('/settings/hr-rules', [EnterpriseController::class, 'updateHrRules'])->middleware('permission:rbac.manage');
+        Route::get('/settings/maintenance/backups', [EnterpriseController::class, 'listBackups'])->middleware('permission:rbac.manage');
+        Route::post('/settings/maintenance/backup', [EnterpriseController::class, 'triggerBackup'])->middleware('permission:rbac.manage');
+        Route::post('/settings/maintenance/offboarding-deactivate', [EnterpriseController::class, 'triggerOffboardingDeactivate'])->middleware('permission:rbac.manage');
 
         Route::get('/settings/notification-channels', [EnterpriseController::class, 'notificationChannels'])->middleware('permission:rbac.manage');
         Route::put('/settings/notification-channels/{channel}', [EnterpriseController::class, 'updateNotificationChannel'])->middleware('permission:rbac.manage');
+        Route::post('/settings/notification-channels/{channel}/test', [EnterpriseController::class, 'testNotificationChannel'])->middleware('permission:rbac.manage');
         Route::get('/auth/notification-preferences', [EnterpriseController::class, 'userNotificationPreferences']);
         Route::put('/auth/notification-preferences', [EnterpriseController::class, 'updateUserNotificationPreferences']);
 
         Route::get('/assets', [EnterpriseController::class, 'assets']);
         Route::post('/assets', [EnterpriseController::class, 'storeAsset'])->middleware('permission:employees.manage');
+        Route::put('/assets/{companyAsset}', [EnterpriseController::class, 'updateAsset'])->middleware('permission:employees.manage');
         Route::post('/assets/{companyAsset}/assign', [EnterpriseController::class, 'assignAsset'])->middleware('permission:employees.manage');
         Route::post('/assets/{companyAsset}/return', [EnterpriseController::class, 'returnAsset'])->middleware('permission:employees.manage');
         Route::delete('/assets/{companyAsset}', [EnterpriseController::class, 'destroyAsset'])->middleware('permission:employees.manage');
 
         Route::get('/search', [EnterpriseController::class, 'globalSearch']);
+
+        // Tasks 56-59: Bilingual Letter Generator, Shift Roster/Swaps, Company Calendar, XLSX Export & Bulk Approvals
+        Route::get('/documents/letters/generate', [HrExtrasController::class, 'generateLetter']);
+        Route::get('/attendance/roster', [HrExtrasController::class, 'shiftRoster']);
+        Route::post('/attendance/shift-swaps', [HrExtrasController::class, 'storeShiftSwap']);
+        Route::post('/attendance/shift-swaps/{shiftSwapRequest}/decide', [HrExtrasController::class, 'decideShiftSwap'])->middleware('permission:leave.approve');
+        Route::get('/calendar/events', [HrExtrasController::class, 'companyCalendar']);
+        Route::get('/exports/xlsx/{dataset}', [HrExtrasController::class, 'exportXlsx']);
+        Route::post('/approvals/bulk-decide', [HrExtrasController::class, 'bulkDecide'])->middleware('permission:leave.approve');
+
+        // Task 61: Organization Chat (Channels, Direct Messages & Attachments)
+        Route::prefix('chat')->group(function () {
+            Route::get('/channels', [ChatController::class, 'channels']);
+            Route::post('/channels', [ChatController::class, 'storeChannel'])->middleware('permission:leave.approve');
+            Route::post('/direct', [ChatController::class, 'startDirect']);
+            Route::get('/channels/{chatChannel}/messages', [ChatController::class, 'messages']);
+            Route::post('/channels/{chatChannel}/messages', [ChatController::class, 'sendMessage']);
+            Route::delete('/messages/{chatMessage}', [ChatController::class, 'destroyMessage']);
+            Route::get('/attachments/{chatMessage}', [ChatController::class, 'downloadAttachment']);
+        });
     });
 });

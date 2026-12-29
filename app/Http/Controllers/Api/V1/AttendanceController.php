@@ -6,7 +6,9 @@ use App\Http\Controllers\Controller;
 use App\Models\AttendanceLog;
 use App\Models\Employee;
 use App\Models\GeoFence;
+use App\Models\HrSystemSetting;
 use App\Models\OvertimeRequest;
+use App\Models\PublicHoliday;
 use App\Models\Shift;
 use App\Models\ShiftAssignment;
 use App\Models\Timesheet;
@@ -88,14 +90,23 @@ class AttendanceController extends Controller
             return response()->json(['message' => __('messages.employee.not_linked')], 422);
         }
 
+        $hrSettings = HrSystemSetting::current();
+
         $geoVerified = false;
         if (isset($validated['latitude'], $validated['longitude'])) {
             $geoVerified = $this->isWithinAnyGeoFence((float) $validated['latitude'], (float) $validated['longitude']);
         }
 
+        if ($hrSettings->strict_geofence && ! $geoVerified && GeoFence::where('is_active', true)->exists()) {
+            return response()->json([
+                'message' => __('messages.crud.validation_failed'),
+            ], 422);
+        }
+
         $now = now();
         $shiftStart = Carbon::today()->setTime(9, 0);
-        $lateMinutes = $now->gt($shiftStart->copy()->addMinutes(15))
+        $grace = max(0, (int) $hrSettings->late_grace_minutes);
+        $lateMinutes = $now->gt($shiftStart->copy()->addMinutes($grace))
             ? (int) $shiftStart->diffInMinutes($now)
             : 0;
 
@@ -238,10 +249,18 @@ class AttendanceController extends Controller
             return response()->json(['message' => __('messages.employee.not_linked')], 422);
         }
 
+        $hrSettings = HrSystemSetting::current();
+        $workDate = Carbon::parse($validated['work_date']);
+        $isHolidayOrOff = ! $hrSettings->isWorkingDay($workDate)
+            || PublicHoliday::whereDate('holiday_date', $workDate->toDateString())->exists();
+        $defaultMultiplier = $isHolidayOrOff
+            ? (float) $hrSettings->overtime_holiday_multiplier
+            : (float) $hrSettings->overtime_weekday_multiplier;
+
         $ot = OvertimeRequest::create([
             ...$validated,
             'employee_id' => $employee->id,
-            'rate_multiplier' => $validated['rate_multiplier'] ?? 1.5,
+            'rate_multiplier' => $validated['rate_multiplier'] ?? $defaultMultiplier,
         ]);
 
         return response()->json(['message' => __('messages.crud.created'), 'data' => $ot], 201);

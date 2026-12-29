@@ -8,12 +8,12 @@ REST API backend for the **Bilingual (English / Khmer) Human Resource Management
 
 ## Core Capabilities
 
-- **Auth, Profile CRUD & Security:** Laravel Sanctum Bearer tokens, TOTP MFA with recovery codes, Enterprise SSO providers, password change, active session revocation, MinIO profile avatar upload/delete, emergency contacts CRUD, and rate-limited auth endpoints.
-- **Granular RBAC & Audit Logs:** Role/permission matrix (`super_admin`, `hr_admin`, `manager`, `employee`) enforced via `permission:*` middleware, ownership/IDOR scoping, and immutable audit logging.
-- **Organization & Core HR:** Reporting Org Chart, Departments, Teams, Locations, Cost Centers, Employee Directory, Employment History, Custom Fields, MinIO Employee Documents, and Bulk CSV Import/Export.
-- **Leave, Attendance & Lifecycle:** Leave policies, accrual engine, team calendar conflict detection, web clock-in/out with Haversine geo-fencing, shifts, overtime, timesheets, onboarding checklists, offboarding & auto-deactivation (`hrm:offboarding-deactivate`).
-- **Documents, Payroll & Talent:** MinIO document repository with versioning & e-signatures, Manager Self-Service (MSS), Gross-to-Net Payroll (Cambodia tax/NSSF), benefits, expenses, Recruitment/ATS + public `/api/v1/careers`, Performance (OKRs, 360 reviews, 9-Box, PIPs, succession), Learning & Development, and Anonymous Engagement Surveys.
-- **Compliance, AI & MCP:** GDPR/Cambodia GDT & NSSF reminders, multi-level workflows, in-app notifications, HR analytics & custom reports, bilingual EN/KM AI Assistant, Google Workspace / M365 / Accounting GL connectors, Webhooks, MCP Server (`/api/v1/mcp/tools`, `/api/v1/mcp/call`), and automated MinIO backups (`hrm:db-backup`).
+- **Auth, Profile CRUD & Dynamic Security Policy:** Laravel Sanctum Bearer tokens, Forgot/Reset Password self-recovery, TOTP MFA with recovery codes, Enterprise SSO providers, **Dynamic Organization Security Policy** (live password complexity, `423` account lockout, MFA enforcement blocking disable, password expiry & session lifetime), MinIO profile avatar upload/delete, emergency contacts & dependents CRUD, and rate-limited auth endpoints.
+- **Granular RBAC, User Management & Audit Logs:** Role/permission matrix (`super_admin`, `hr_admin`, `manager`, `employee`), full **User Management CRUD** (`/v1/rbac/users` + Quick Reset Password, Reset MFA, Force Logout, Employee Linking & Last Login tracking), ownership/IDOR scoping, and immutable audit logging.
+- **Organization, Core HR & Assets:** Reporting Org Chart, Departments, Teams, Locations, Cost Centers (full CRUD), paginated Employee Directory, Dependents, Employment History, Custom Fields, MinIO Employee Documents, Bulk CSV Import/Export, Company Branding, and **Company Assets & Equipment Registry**.
+- **Leave, Attendance, Lifecycle & Contracts:** Leave policies, accrual engine, team calendar conflict detection, Public Holidays CRUD, web clock-in/out with Haversine geo-fencing, Team Attendance Matrix, Manual Mark & Bulk CSV Import, shifts, overtime, timesheets, Pre-Boarding, Onboarding, **Employee Contracts & Probation (Cambodia FDC/UDC)**, Offboarding & auto-deactivation (`hrm:offboarding-deactivate`).
+- **Documents, Payroll, Loans & Talent:** MinIO document repository with versioning & e-signatures, Manager Self-Service (MSS), Gross-to-Net Payroll (Cambodia GDT/NSSF/Bank CSV exports, printable PDF payslips, Global Payroll Profiles/Groups, YTD Tax Certificates, **automatic Employee Loan & Salary Advance installment deductions** with row locking), benefits, expenses, Recruitment/ATS + public `/api/v1/careers` & CV upload + Talent Pool & Referrals, Performance (OKRs, 360 reviews, 9-Box, PIPs, succession), Learning & Development (courses CRUD), and Engagement Surveys.
+- **Compliance, AI & MCP:** 6 Role-Based Dashboards, Global Quick Search (`/v1/search`), GDPR/Cambodia GDT & NSSF reminders, multi-level workflows, SMTP/Telegram/Slack notification channels & in-app notifications (`read-all` + `action_url`), HR analytics & custom reports, bilingual EN/KM AI Assistant, Google Workspace / M365 / Accounting GL connectors, Webhooks, MCP Server, Docker + GitHub Actions CI, and automated MinIO backups (`hrm:db-backup`).
 - **Bilingual (`en` / `km`):** Automatic locale resolution via `SetLocale` middleware (`Accept-Language` header → user DB locale → fallback) with localized responses in `lang/en/messages.php` and `lang/km/messages.php`.
 
 ---
@@ -22,7 +22,7 @@ REST API backend for the **Bilingual (English / Khmer) Human Resource Management
 
 - **Framework:** Laravel 13.17 (PHP 8.4+ / 8.6)
 - **Authentication:** Laravel Sanctum v4.5 + TOTP MFA
-- **Database:** MySQL 8+ / 9+ (`hrm_system`, 20 migrations)
+- **Database:** MySQL 8+ / 9+ (`hrm_system`, 26 migrations)
 - **Object Storage:** MinIO S3-compatible storage (`hrm-storage` bucket)
 
 ---
@@ -91,8 +91,8 @@ All demo accounts use password **`password123`**:
 ## Useful Commands
 
 ```bash
-# Run full PHPUnit test suite (19 tests, 178 assertions)
-php artisan test
+# Clear config cache & run full PHPUnit test suite (38 tests, 347 assertions)
+php artisan optimize:clear && ./vendor/bin/phpunit --testdox
 
 # Verify production config/route/view caching
 php artisan optimize && php artisan optimize:clear

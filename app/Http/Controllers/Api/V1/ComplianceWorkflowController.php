@@ -108,4 +108,13 @@ class ComplianceWorkflowController extends Controller
 
         return response()->json(['message' => __('messages.crud.updated')]);
     }
+
+    public function markAllNotificationsRead(Request $request): JsonResponse
+    {
+        AppNotification::where('user_id', $request->user()->id)
+            ->whereNull('read_at')
+            ->update(['read_at' => now()]);
+
+        return response()->json(['message' => __('messages.crud.updated')]);
+    }
 }

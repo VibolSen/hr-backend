@@ -6,8 +6,10 @@ use App\Http\Controllers\Controller;
 use App\Models\BenefitEnrollment;
 use App\Models\BenefitPlan;
 use App\Models\Employee;
+use App\Models\EmployeeLoan;
 use App\Models\EmployeeSalary;
 use App\Models\ExpenseClaim;
+use App\Models\HrSystemSetting;
 use App\Models\MeritProposal;
 use App\Models\OvertimeRequest;
 use App\Models\PayrollCountryProfile;
@@ -78,6 +80,7 @@ class PayrollController extends Controller
                 ]
             );
 
+            $hrSettings = HrSystemSetting::current();
             $employees = Employee::where('employment_status', 'active')->get();
             $totalGross = 0;
             $totalDeductions = 0;
@@ -88,8 +91,8 @@ class PayrollController extends Controller
                 $base = $sal ? (float) $sal->base_salary : 1200.00;
                 $allowances = $sal ? (float) $sal->monthly_allowances : 150.00;
                 $otherDeductions = $sal ? (float) $sal->monthly_deductions : 0.00;
-                $taxRate = $sal?->structure ? (float) $sal->structure->tax_rate_percent : 10.0;
-                $nssfRate = $sal?->structure ? (float) $sal->structure->nssf_rate_percent : 2.0;
+                $taxRate = $sal?->structure ? (float) $sal->structure->tax_rate_percent : (float) $hrSettings->default_tax_rate_percent;
+                $nssfRate = $sal?->structure ? (float) $sal->structure->nssf_rate_percent : (float) $hrSettings->default_nssf_rate_percent;
 
                 $approvedOtHours = (float) OvertimeRequest::where('employee_id', $emp->id)
                     ->where('status', 'approved')
@@ -98,12 +101,48 @@ class PayrollController extends Controller
                     ->sum('hours');
 
                 $hourlyRate = $base / 176;
-                $overtimePay = round($approvedOtHours * $hourlyRate * 1.5, 2);
+                $otMult = (float) $hrSettings->overtime_weekday_multiplier;
+                $overtimePay = round($approvedOtHours * $hourlyRate * $otMult, 2);
 
                 $gross = round($base + $allowances + $overtimePay, 2);
                 $tax = round($gross * ($taxRate / 100), 2);
                 $nssf = round($gross * ($nssfRate / 100), 2);
-                $deductions = round($tax + $nssf + $otherDeductions, 2);
+
+                // Auto-deduct active approved employee loans/salary advances with row locks
+                $runYm = sprintf('%04d-%02d', $year, $month);
+                PayrollRun::where('id', $run->id)->lockForUpdate()->first();
+                $existingPayslip = Payslip::where('payroll_run_id', $run->id)
+                    ->where('employee_id', $emp->id)
+                    ->lockForUpdate()
+                    ->first();
+                $loanDeduction = (float) ($existingPayslip?->breakdown['loan_deduction'] ?? 0);
+
+                if (! $existingPayslip) {
+                    $activeLoans = EmployeeLoan::where('employee_id', $emp->id)
+                        ->where('status', 'approved')
+                        ->where('remaining_balance', '>', 0)
+                        ->where('start_month', '<=', $runYm)
+                        ->orderBy('id')
+                        ->lockForUpdate()
+                        ->get();
+
+                    foreach ($activeLoans as $loan) {
+                        $availableNet = round(max(0, $gross - $tax - $nssf - $otherDeductions - $loanDeduction), 2);
+                        $installment = round(min((float) $loan->installment_amount, (float) $loan->remaining_balance, $availableNet), 2);
+                        if ($installment <= 0) {
+                            continue;
+                        }
+                        $loanDeduction = round($loanDeduction + $installment, 2);
+                        $newBalance = round(max(0, (float) $loan->remaining_balance - $installment), 2);
+                        $loan->update([
+                            'remaining_balance' => $newBalance,
+                            'status' => $newBalance <= 0 ? 'repaid' : 'approved',
+                        ]);
+                    }
+                }
+
+                $totalOtherDeductions = round($otherDeductions + $loanDeduction, 2);
+                $deductions = round($tax + $nssf + $totalOtherDeductions, 2);
                 $net = round(max(0, $gross - $deductions), 2);
 
                 Payslip::updateOrCreate(
@@ -116,13 +155,17 @@ class PayrollController extends Controller
                         'gross_pay' => $gross,
                         'tax_amount' => $tax,
                         'statutory_nssf' => $nssf,
-                        'other_deductions' => $otherDeductions,
+                        'other_deductions' => $totalOtherDeductions,
                         'net_pay' => $net,
                         'currency' => $sal?->currency ?? 'USD',
                         'breakdown' => [
                             'tax_rate_percent' => $taxRate,
                             'nssf_rate_percent' => $nssfRate,
                             'overtime_hours' => $approvedOtHours,
+                            'overtime_multiplier' => $otMult,
+                            'loan_deduction' => $loanDeduction,
+                            'usd_to_khr_rate' => (float) $hrSettings->usd_to_khr_rate,
+                            'net_pay_khr' => round($net * (float) $hrSettings->usd_to_khr_rate),
                         ],
                         'status' => 'issued',
                     ]
@@ -401,6 +444,7 @@ class PayrollController extends Controller
       <tr><td><strong>Gross Pay</strong></td><td><strong>{$payslip->gross_pay}</strong></td></tr>
       <tr><td>Tax on Salary (GDT)</td><td>-{$payslip->tax_amount}</td></tr>
       <tr><td>Statutory NSSF</td><td>-{$payslip->statutory_nssf}</td></tr>
+      <tr><td>Other &amp; Loan Deductions</td><td>-{$payslip->other_deductions}</td></tr>
       <tr class="net"><td>Net Pay</td><td>{$payslip->net_pay} {$cur}</td></tr>
     </tbody>
   </table>

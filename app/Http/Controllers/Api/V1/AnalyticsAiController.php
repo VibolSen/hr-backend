@@ -11,8 +11,10 @@ use App\Models\HrPolicy;
 use App\Models\LeaveBalance;
 use App\Models\LeaveRequest;
 use App\Models\PerformanceReview;
+use App\Services\SimpleXlsxExporter;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Cache;
 
 class AnalyticsAiController extends Controller
@@ -126,6 +128,138 @@ class AnalyticsAiController extends Controller
             'row_count' => $rows->count(),
             'rows' => $rows,
         ]);
+    }
+
+    public function exportCustomReport(Request $request, CustomReport $customReport, string $format): Response|JsonResponse
+    {
+        if ($customReport->dataset === 'payroll' && ! $request->user()->hasPermission('payroll.manage')) {
+            return response()->json(['message' => __('messages.auth.unauthorized')], 403);
+        }
+        if (! in_array($format, ['csv', 'xlsx', 'print'], true)) {
+            return response()->json(['message' => __('messages.crud.not_found')], 404);
+        }
+
+        [$headers, $rows] = $this->buildReportTable($customReport);
+        $safeBase = preg_replace('/[^a-zA-Z0-9_-]+/', '_', $customReport->name) ?: 'custom_report';
+
+        if ($format === 'xlsx') {
+            $binary = SimpleXlsxExporter::build($customReport->name, $headers, $rows);
+
+            return response($binary, 200, [
+                'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                'Content-Disposition' => "attachment; filename=\"{$safeBase}.xlsx\"",
+            ]);
+        }
+
+        if ($format === 'csv') {
+            $csvSafe = static function (mixed $val): string {
+                $str = (string) ($val ?? '');
+                if ($str !== '' && in_array($str[0], ['=', '+', '-', '@', "\t", "\r"], true)) {
+                    $str = "'" . $str;
+                }
+
+                return '"' . str_replace('"', '""', $str) . '"';
+            };
+            $lines = [implode(',', array_map($csvSafe, $headers))];
+            foreach ($rows as $row) {
+                $lines[] = implode(',', array_map($csvSafe, $row));
+            }
+
+            return response("\xEF\xBB\xBF" . implode("\r\n", $lines), 200, [
+                'Content-Type' => 'text/csv; charset=UTF-8',
+                'Content-Disposition' => "attachment; filename=\"{$safeBase}.csv\"",
+            ]);
+        }
+
+        $title = e($customReport->name);
+        $dataset = e($customReport->dataset);
+        $generated = now()->format('Y-m-d H:i');
+        $thHtml = implode('', array_map(fn ($h) => '<th>' . e($h) . '</th>', $headers));
+        $trHtml = implode('', array_map(
+            fn ($r) => '<tr>' . implode('', array_map(fn ($c) => '<td>' . e((string) ($c ?? '')) . '</td>', $r)) . '</tr>',
+            $rows
+        ));
+
+        $html = <<<HTML
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>{$title} — HRM Report</title>
+<style>
+  body { font-family: system-ui, -apple-system, 'Noto Sans Khmer', sans-serif; color: #0f172a; margin: 28px; }
+  .hdr { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #2563eb; padding-bottom: 12px; margin-bottom: 18px; }
+  h1 { margin: 0; font-size: 19px; color: #1e3a8a; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th, td { padding: 8px 10px; border-bottom: 1px solid #e2e8f0; text-align: left; }
+  th { background: #eff6ff; color: #1e3a8a; font-weight: 700; }
+  @media print { .no-print { display: none; } body { margin: 0; } }
+</style>
+</head>
+<body>
+  <div class="hdr">
+    <div>
+      <h1>{$title}</h1>
+      <div style="font-size:12px;color:#64748b;">Dataset: {$dataset} · Generated: {$generated}</div>
+    </div>
+    <button class="no-print" onclick="window.print()" style="padding:8px 14px;background:#2563eb;color:#fff;border:none;border-radius:8px;cursor:pointer;font-weight:600;">Print / Save PDF</button>
+  </div>
+  <table>
+    <thead><tr>{$thHtml}</tr></thead>
+    <tbody>{$trHtml}</tbody>
+  </table>
+</body>
+</html>
+HTML;
+
+        return response($html, 200, ['Content-Type' => 'text/html; charset=UTF-8']);
+    }
+
+    public function destroyCustomReport(CustomReport $customReport): JsonResponse
+    {
+        $customReport->delete();
+
+        return response()->json(['message' => __('messages.crud.deleted')]);
+    }
+
+    /**
+     * @return array{0: array<int, string>, 1: array<int, array<int, string|int|float|null>>}
+     */
+    private function buildReportTable(CustomReport $customReport): array
+    {
+        if ($customReport->dataset === 'employees') {
+            $headers = ['Employee Code', 'First Name', 'Last Name', 'Email', 'Job Title', 'Status', 'Hire Date'];
+            $rows = Employee::orderBy('employee_code')->limit(500)->get()->map(fn ($e) => [
+                $e->employee_code, $e->first_name, $e->last_name, $e->email, $e->job_title, $e->employment_status, $e->hire_date?->toDateString() ?? '',
+            ])->all();
+
+            return [$headers, $rows];
+        }
+
+        if ($customReport->dataset === 'leave_requests') {
+            $headers = ['ID', 'Employee', 'Start Date', 'End Date', 'Days', 'Status'];
+            $rows = LeaveRequest::with('employee:id,first_name,last_name')->orderByDesc('start_date')->limit(500)->get()->map(fn ($l) => [
+                $l->id, $l->employee?->full_name ?? '', $l->start_date?->toDateString() ?? '', $l->end_date?->toDateString() ?? '', (float) $l->total_days, $l->status,
+            ])->all();
+
+            return [$headers, $rows];
+        }
+
+        if ($customReport->dataset === 'attendance') {
+            $headers = ['Date', 'Employee', 'Worked Minutes', 'Late Minutes', 'Status'];
+            $rows = AttendanceLog::with('employee:id,first_name,last_name')->orderByDesc('work_date')->limit(500)->get()->map(fn ($a) => [
+                $a->work_date?->toDateString() ?? '', $a->employee?->full_name ?? '', (int) $a->worked_minutes, (int) $a->late_minutes, $a->status,
+            ])->all();
+
+            return [$headers, $rows];
+        }
+
+        $headers = ['Employee', 'Base Salary', 'Allowances', 'Deductions', 'Currency'];
+        $rows = EmployeeSalary::with('employee:id,first_name,last_name')->limit(500)->get()->map(fn ($s) => [
+            $s->employee?->full_name ?? '', (float) $s->base_salary, (float) $s->monthly_allowances, (float) $s->monthly_deductions, $s->currency,
+        ])->all();
+
+        return [$headers, $rows];
     }
 
     public function aiAssistant(Request $request): JsonResponse

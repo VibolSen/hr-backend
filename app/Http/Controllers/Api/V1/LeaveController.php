@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
 use App\Models\Employee;
+use App\Models\HrSystemSetting;
 use App\Models\LeaveApproval;
 use App\Models\LeaveBalance;
 use App\Models\LeavePolicy;
@@ -123,6 +124,23 @@ class LeaveController extends Controller
         AuditLogService::record('created', $holiday, null, $holiday->toArray());
 
         return response()->json(['message' => __('messages.crud.created'), 'data' => $holiday], 201);
+    }
+
+    public function updateHoliday(Request $request, PublicHoliday $publicHoliday): JsonResponse
+    {
+        $validated = $request->validate([
+            'name_en' => ['sometimes', 'string', 'max:150'],
+            'name_km' => ['nullable', 'string', 'max:150'],
+            'holiday_date' => ['sometimes', 'date'],
+            'location_id' => ['nullable', 'integer', 'exists:locations,id'],
+            'is_recurring' => ['boolean'],
+        ]);
+
+        $old = $publicHoliday->toArray();
+        $publicHoliday->update($validated);
+        AuditLogService::record('updated', $publicHoliday, $old, $publicHoliday->fresh()->toArray());
+
+        return response()->json(['message' => __('messages.crud.updated'), 'data' => $publicHoliday->fresh()]);
     }
 
     public function destroyHoliday(PublicHoliday $publicHoliday): JsonResponse
@@ -471,10 +489,11 @@ class LeaveController extends Controller
             ->map(fn ($d) => Carbon::parse($d)->toDateString())
             ->all();
 
+        $hrSettings = HrSystemSetting::current();
         $days = 0;
         $cursor = $start->copy();
         while ($cursor->lte($end)) {
-            if (! $cursor->isWeekend() && ! in_array($cursor->toDateString(), $holidays, true)) {
+            if ($hrSettings->isWorkingDay($cursor) && ! in_array($cursor->toDateString(), $holidays, true)) {
                 $days++;
             }
             $cursor->addDay();

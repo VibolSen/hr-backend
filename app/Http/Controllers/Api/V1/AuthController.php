@@ -117,6 +117,24 @@ class AuthController extends Controller
             $validRecovery = in_array($code, $recoveryCodes, true);
 
             if (! $validTotp && ! $validRecovery) {
+                $attempts = (int) $user->failed_login_attempts + 1;
+                $lockUntil = ($policy->max_login_attempts > 0 && $attempts >= $policy->max_login_attempts)
+                    ? now()->addMinutes(max(1, (int) $policy->lockout_minutes))
+                    : null;
+
+                $user->forceFill([
+                    'failed_login_attempts' => $attempts,
+                    'locked_until' => $lockUntil,
+                ])->save();
+
+                if ($lockUntil) {
+                    AuditLogService::record('account_locked', $user, null, ['locked_until' => $lockUntil->toIso8601String(), 'reason' => 'mfa_failed'], $user->id);
+
+                    return response()->json([
+                        'message' => __('messages.auth.account_locked', ['minutes' => $policy->lockout_minutes]),
+                    ], 423);
+                }
+
                 return response()->json(['message' => __('messages.auth.mfa_invalid')], 422);
             }
 
@@ -535,7 +553,11 @@ class AuthController extends Controller
             'password' => ['required', 'string'],
         ]);
 
-        $user = $request->user();
+        $user = $request->user()->loadMissing('roles');
+        if (SecurityPolicy::current()->requiresMfaFor($user)) {
+            return response()->json(['message' => __('messages.auth.mfa_required')], 403);
+        }
+
         if (! Hash::check($validated['password'], $user->password)) {
             return response()->json(['message' => __('messages.auth.invalid_credentials')], 422);
         }

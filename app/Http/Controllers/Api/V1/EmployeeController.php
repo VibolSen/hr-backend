@@ -162,6 +162,23 @@ class EmployeeController extends Controller
             'custom_fields' => ['nullable', 'array'],
         ]);
 
+        if (array_key_exists('manager_id', $validated) && $validated['manager_id'] !== null) {
+            $newManagerId = (int) $validated['manager_id'];
+            if ($newManagerId === $employee->id) {
+                return response()->json(['message' => __('messages.crud.validation_failed')], 422);
+            }
+            // Prevent circular reporting chain
+            $cursor = Employee::find($newManagerId);
+            $visited = [$employee->id];
+            while ($cursor && $cursor->manager_id) {
+                if (in_array((int) $cursor->manager_id, $visited, true)) {
+                    return response()->json(['message' => __('messages.crud.validation_failed')], 422);
+                }
+                $visited[] = (int) $cursor->id;
+                $cursor = Employee::find($cursor->manager_id);
+            }
+        }
+
         $old = $employee->toArray();
         $customFields = $validated['custom_fields'] ?? null;
         unset($validated['custom_fields']);
@@ -272,6 +289,29 @@ class EmployeeController extends Controller
         AuditLogService::record('created', $doc, null, $doc->toArray());
 
         return response()->json(['message' => __('messages.crud.created'), 'data' => $doc], 201);
+    }
+
+    public function viewDocument(Request $request, Employee $employee, EmployeeDocument $employeeDocument): Response|JsonResponse
+    {
+        abort_unless($employeeDocument->employee_id === $employee->id, 404);
+        $user = $request->user();
+        $allowed = $user->hasPermission('employees.manage') || ($user->employee && $user->employee->id === $employee->id);
+        abort_unless($allowed, 403, __('messages.auth.forbidden'));
+
+        $disk = Storage::disk(config('filesystems.default', 'minio'));
+        if (! $employeeDocument->file_path || ! $disk->exists($employeeDocument->file_path)) {
+            return response()->json(['message' => __('messages.crud.not_found')], 404);
+        }
+
+        $contents = $disk->get($employeeDocument->file_path);
+        $mime = $employeeDocument->mime_type ?: ($disk->mimeType($employeeDocument->file_path) ?: 'application/octet-stream');
+        $safeName = preg_replace('/[^a-zA-Z0-9._-]/', '_', basename($employeeDocument->file_path)) ?: 'document';
+
+        return response($contents, 200, [
+            'Content-Type' => $mime,
+            'Content-Disposition' => "inline; filename=\"{$safeName}\"",
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
     }
 
     public function customFields(): JsonResponse
